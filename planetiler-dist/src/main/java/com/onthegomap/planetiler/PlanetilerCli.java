@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 import org.openmaptiles.OpenMapTilesMain;
 import org.openmaptiles.util.VerifyMonaco;
+import org.versatiles.shortbread.ShortbreadMain;
 
 /**
  * The {@code planetiler} command line: runs the profile or command named by the first argument (OpenMapTiles by
@@ -51,7 +52,9 @@ public class PlanetilerCli {
     profile("openmaptiles", "OpenMapTiles schema (default)", PlanetilerCli::openMapTiles, "generate-openmaptiles");
   private static final List<Task> TASKS = List.of(
     OPENMAPTILES,
-    profile("shortbread", "Shortbread schema", bundledSchema("shortbread.yml"), "generate-shortbread"),
+    profile("shortbread", "Shortbread schema", ShortbreadMain::main, "generate-shortbread"),
+    profile("shortbread-1.1", "Shortbread 1.1 schema", shortbreadVersion("1.1"), "generate-shortbread-1.1"),
+    // the previous YAML implementation remains available via: custom --schema=shortbread.yml
     example("custom", ConfiguredMapMain::main, "generate-custom"),
     example("example-bikeroutes", BikeRouteOverlay::main),
     example("example-toilets", ToiletsOverlay::main),
@@ -108,9 +111,9 @@ public class PlanetilerCli {
       .withDefault("output|mbtiles|-o", Path.of("data", "output.pmtiles")));
   }
 
-  private static EntryPoint bundledSchema(String path) {
-    return args -> ConfiguredMapMain.main(Stream.concat(
-      Stream.of("--schema=" + path),
+  private static EntryPoint shortbreadVersion(String version) {
+    return args -> ShortbreadMain.main(Stream.concat(
+      Stream.of("--shortbread_version=" + version),
       Stream.of(args)
     ).toArray(String[]::new));
   }
