@@ -1004,6 +1004,36 @@ class ConfiguredFeatureTest {
     }, 1);
   }
 
+  @ParameterizedTest
+  @CsvSource(value = {
+    "include_when: '${ args.with_water }'|1",
+    "include_when: '${ !args.with_water }'|0",
+    "exclude_when: '${ args.with_water }'|0",
+    "include_when: '${ args.with_water && feature.tags.natural == \"water\" }'|1",
+  }, delimiter = '|')
+  void testArgumentInFeatureFilter(String filter, int expectedFeatures) {
+    var config = """
+      sources:
+        osm:
+          type: osm
+          url: geofabrik:rhode-island
+          local_path: data/rhode-island.osm.pbf
+      args:
+        with_water: true
+      layers:
+      - id: testLayer
+        features:
+        - source: osm
+          geometry: point
+          %s
+      """.formatted(filter);
+
+    testPoint(config, Map.of(
+      "natural", "water"
+    ), feature -> {
+    }, expectedFeatures);
+  }
+
   @Test
   void testDefineArgument() {
     this.planetilerConfig = PlanetilerConfig.from(Arguments.of(Map.of(
