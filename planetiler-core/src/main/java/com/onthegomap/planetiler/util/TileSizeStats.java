@@ -32,6 +32,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -43,7 +44,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryCollection;
 import org.maplibre.mlt.converter.encodings.MltTypeMap;
-import org.maplibre.mlt.converter.mvt.MapboxVectorTile;
+import org.maplibre.mlt.data.MapboxVectorTile;
 import org.maplibre.mlt.data.Feature;
 import org.maplibre.mlt.decoder.DecodingUtils;
 import org.maplibre.mlt.decoder.MltDecoder;
@@ -288,11 +289,11 @@ public class TileSizeStats {
             MltMetadata.FeatureTable metadata = metadataExtent.getLeft();
             byte[] tile = countStream.readNBytes((int) (bodySize - countStream.getCount()));
             final var offset = new IntWrapper(0);
-            for (var columnMetadata : metadata.columns) {
-              attrBytes += consumeColumn(columnMetadata, tile, offset);
+            for (var column : metadata.columns()) {
+              attrBytes += consumeColumn(column, tile, offset);
             }
-            encodedLayerSizes.put(metadata.name, length);
-            encodedLayerAttributeSizes.put(metadata.name, attrBytes);
+            encodedLayerSizes.put(metadata.name(), length);
+            encodedLayerAttributeSizes.put(metadata.name(), attrBytes);
           }
         } else {
           // Skip the remainder of this one
@@ -302,7 +303,7 @@ public class TileSizeStats {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
-    return input.layers().stream().map(layer -> new LayerStats(
+    return input.getLayerStream().map(layer -> new LayerStats(
       layer.name(),
       encodedLayerSizes.getOrDefault(layer.name(), -1),
       layer.features().size(),
@@ -313,37 +314,30 @@ public class TileSizeStats {
     )).toList();
   }
 
-  private static int consumeColumn(MltMetadata.Field columnMetadata, byte[] tile, IntWrapper offset)
-    throws IOException {
-    final var hasStreamCount =
-      columnMetadata instanceof MltMetadata.Column col && MltTypeMap.Tag0x01.hasStreamCount(col);
-    int numStreams = hasStreamCount ? DecodingUtils.decodeVarints(tile, offset, 1)[0] : 0;
-
+  private static int consumeColumn(MltMetadata.Column column, byte[] tile, IntWrapper offset) throws IOException {
     int start = offset.get();
+    skipOverField(column.field().type(), tile, offset);
+    boolean isAttribute = !MltTypeMap.Tag0x01.isGeometry(column) && !MltTypeMap.Tag0x01.isID(column);
+    return isAttribute ? offset.get() - start : 0;
+  }
+
+  private static void skipOverField(MltMetadata.FieldType type, byte[] tile, IntWrapper offset) throws IOException {
+    int numStreams = MltTypeMap.Tag0x01.hasStreamCount(type) ? DecodingUtils.decodeVarints(tile, offset, 1)[0] : 0;
     if (numStreams == 0) {
-      if (columnMetadata.isNullable) {
+      if (type.isNullable()) {
         skipOverStream(tile, offset);
       }
       skipOverStream(tile, offset);
-    } else if (columnMetadata.complexType != null &&
-      columnMetadata.complexType.physicalType == MltMetadata.ComplexType.STRUCT) {
-
+    } else if (type.is(MltMetadata.ComplexType.STRUCT)) {
       skipOverSharedDictionary(tile, offset);
-
-      for (var child : columnMetadata.complexType.children) {
-        consumeColumn(child, tile, offset);
+      for (var child : type.complexType().children()) {
+        skipOverField(child.type(), tile, offset);
       }
     } else {
       for (int i = 0; i < numStreams; i++) {
         skipOverStream(tile, offset);
       }
     }
-    int size = offset.get() - start;
-    if (columnMetadata instanceof MltMetadata.Column col && !MltTypeMap.Tag0x01.isGeometry(col) &&
-      !MltTypeMap.Tag0x01.isID(col)) {
-      return size;
-    }
-    return 0;
   }
 
   private static void skipOverSharedDictionary(byte[] tile, IntWrapper offset) throws IOException {
@@ -364,8 +358,8 @@ public class TileSizeStats {
     return streamMetadata;
   }
 
-  private static int countGeometries(List<Feature> features) {
-    return features.stream().mapToInt(feature -> countGeometries(feature.geometry())).sum();
+  private static int countGeometries(Collection<Feature> features) {
+    return features.stream().mapToInt(feature -> countGeometries(feature.getGeometry())).sum();
   }
 
   private static int countGeometries(Geometry geometry) {

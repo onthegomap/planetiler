@@ -1,6 +1,7 @@
 package com.onthegomap.planetiler.archive;
 
 import static com.onthegomap.planetiler.TestUtils.decodeSilently;
+import static com.onthegomap.planetiler.TestUtils.mltProperties;
 import static com.onthegomap.planetiler.TestUtils.newPoint;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -177,12 +178,12 @@ class TileEncoderTest {
 
   private static List<DecodedFeature> decodeMlt(byte[] bytes) {
     try {
-      return MltDecoder.decodeMlTile(bytes).layers().stream()
+      return MltDecoder.decodeMlTile(bytes).getLayerStream()
         .flatMap(layer -> layer.features().stream().map(f -> new DecodedFeature(
           layer.name(),
           f.idOrNull(),
-          toTileCoordinates(f.geometry(), layer.tileExtent()),
-          f.properties()
+          toTileCoordinates(f.getGeometry(), layer.tileExtent()),
+          mltProperties(f)
         )))
         .toList();
     } catch (IOException e) {
