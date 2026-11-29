@@ -9,7 +9,6 @@
 
 JAR           ?= ../planetiler.jar
 JAR           := $(abspath $(JAR))
-VERSION       ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
 JDK_TAG       ?= jdk-27.0.1.0.2+1
 CACHE         ?= .cache
 
@@ -56,7 +55,7 @@ JDEPS    := $(CACHE)/host/$(JDK_TAG)/$(HOST_BIN)/jdeps
 LAUNCHER := $(filter-out payload_%,$(wildcard *.go)) go.mod
 GOBUILD   = CGO_ENABLED=0 GOOS=$(firstword $(subst _, ,$*)) GOARCH=$(lastword $(subst _, ,$*)) \
             go build -trimpath -ldflags="-s -w" -o $@ .
-ARCHIVES := $(foreach p,$(PLATFORMS),dist/planetiler_$(VERSION)_$(p).$(if $(filter windows_%,$(p)),zip,tar.gz))
+ARCHIVES := $(foreach p,$(PLATFORMS),dist/planetiler_$(p).$(if $(filter windows_%,$(p)),zip,tar.gz))
 
 .SILENT:
 # Keep the payload_* files between runs instead of deleting them as intermediates.
@@ -133,11 +132,11 @@ build/%/planetiler: payload_%.go $(LAUNCHER)
 	echo "building $@"
 	$(GOBUILD)
 
-dist/planetiler_$(VERSION)_%.tar.gz: build/%/planetiler
+dist/planetiler_%.tar.gz: build/%/planetiler
 	echo "building $@"
 	mkdir -p dist && tar -czf $@ -C build/$* planetiler
 
-dist/planetiler_$(VERSION)_%.zip: build/%/planetiler.exe
+dist/planetiler_%.zip: build/%/planetiler.exe
 	echo "building $@"
 	mkdir -p dist && rm -f $@ && cd build/$* && zip -q $(abspath $@) planetiler.exe
 
