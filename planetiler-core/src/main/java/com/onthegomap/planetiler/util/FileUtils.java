@@ -159,6 +159,16 @@ public class FileUtils {
     return (absolute.startsWith(workingDir) ? workingDir.relativize(absolute) : absolute).toString();
   }
 
+  /** Returns {@code path} if it is a directory, else its closest parent directory that exists, or null if none does. */
+  public static Path closestExistingDirectory(Path path) {
+    for (Path dir = path; dir != null; dir = dir.getParent()) {
+      if (Files.isDirectory(dir)) {
+        return dir;
+      }
+    }
+    return null;
+  }
+
   /** Deletes a file if it exists or fails silently if it doesn't. */
   public static void deleteFile(Path path) {
     try {

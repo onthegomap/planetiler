@@ -203,4 +203,16 @@ class GeofabrikTest {
     var index = Geofabrik.parseIndexJson(new ByteArrayInputStream(currentFormat));
     assertEquals(expectedUrl, Geofabrik.searchIndexForDownloadUrl(search, index));
   }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+    "afghanstan|No area named 'afghanstan', did you mean afghanistan? See https://download.geofabrik.de for all the names, or use a local file with --osm-path",
+    "west virgina|No area named 'west virgina', did you mean us/west-virginia? See https://download.geofabrik.de for all the names, or use a local file with --osm-path",
+    "atlantis|No area named 'atlantis'. See https://download.geofabrik.de for all the names, or use a local file with --osm-path",
+  })
+  void testNotFoundSuggestsClosestArea(String search, String expectedMessage) throws IOException {
+    var index = Geofabrik.parseIndexJson(new ByteArrayInputStream(response));
+    var error = assertThrows(IllegalArgumentException.class, () -> Geofabrik.searchIndexForDownloadUrl(search, index));
+    assertEquals(expectedMessage, error.getMessage());
+  }
 }

@@ -13,6 +13,7 @@ import com.onthegomap.planetiler.VectorTile;
 import com.onthegomap.planetiler.archive.Tile;
 import com.onthegomap.planetiler.archive.TileArchiveConfig;
 import com.onthegomap.planetiler.archive.TileArchives;
+import com.onthegomap.planetiler.config.ArgumentHelp;
 import com.onthegomap.planetiler.config.Arguments;
 import com.onthegomap.planetiler.config.PlanetilerConfig;
 import com.onthegomap.planetiler.geo.TileCoord;
@@ -86,15 +87,25 @@ public class TileSizeStats {
     var arguments = Arguments.fromArgsOrConfigFile(args);
     var config = PlanetilerConfig.from(arguments);
     var stats = Stats.inMemory();
-    var download = arguments.getBoolean("download_osm_tile_weights|download", "download OSM tile weights file", false);
+    // `stats archive.pmtiles` is a shortcut for `stats --input=archive.pmtiles`
+    List<String> positional = arguments.positional();
+    var inputString = arguments.getString("input=<archive>", "archive to read",
+      positional.isEmpty() ? null : positional.getFirst());
+    var outputArg = arguments.file("output", "where to write the stats (default: next to a local input)", null);
+    var download = arguments.getBoolean("download_osm_tile_weights|download",
+      "download the OSM tile weights file, to weight the stats by how often each tile gets viewed", false);
+    String usage = "<archive> [options]";
+    arguments.printHelpOrCheckOptions(usage, List.of(
+      "data/output.pmtiles",
+      "data/output.pmtiles --download-osm-tile-weights --output=stats.tsv.gz"));
+    if (inputString == null) {
+      throw new IllegalArgumentException("missing the archive to read. Usage: " + ArgumentHelp.planetilerCommand(usage));
+    }
     if (download && !Files.exists(config.tileWeights())) {
       try (var downloader = Downloader.create(config)) {
         TopOsmTiles.downloadPrecomputed(downloader);
       }
     }
-    var inputString = arguments.getString("input=<archive>", "archive to read");
-    var outputArg = arguments.file("output", "where to write the stats (default: next to a local input)", null);
-    arguments.printHelpOrCheckOptions("--input=<archive> [options]");
     var input = TileArchiveConfig.from(inputString);
     var output = outputArg != null ? outputArg :
       input.getLocalPath() != null ? getDefaultLayerstatsPath(input.getLocalPath()) : null;

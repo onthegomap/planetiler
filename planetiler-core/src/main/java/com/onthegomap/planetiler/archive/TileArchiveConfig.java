@@ -103,7 +103,11 @@ public record TileArchiveConfig(
         return value;
       }
     }
-    throw new IllegalArgumentException("Unsupported format " + getExtension(uri) + " from " + uri);
+    String extension = getExtension(uri);
+    String name = "file".equals(uri.getScheme()) ? FileUtils.displayPath(Path.of(uri.resolve(uri.getRawPath()))) : uri.toString();
+    throw new IllegalArgumentException((extension == null ? "Unknown tile archive format for " + name :
+      "Unknown tile archive format ." + extension + " in " + name) +
+      ": use .pmtiles, .mbtiles or a directory ending in /");
   }
 
   /**

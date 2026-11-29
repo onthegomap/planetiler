@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -99,9 +100,28 @@ public class Geofabrik {
       result = getIfOnly(searchQuery, "approximate name matches", approxName);
     }
     if (result == null) {
-      throw new IllegalArgumentException("No matches for '" + searchQuery + "'");
+      String closest = closestId(searchQuery, index);
+      throw new IllegalArgumentException("No area named '" + searchQuery + "'" +
+        (closest == null ? "." : ", did you mean " + closest + "?") +
+        " See https://download.geofabrik.de for all the names, or use a local file with --osm-path");
     }
     return result;
+  }
+
+  /** Returns the id of the area whose name or id is closest to {@code searchQuery}, e.g. for typos. */
+  private static String closestId(String searchQuery, IndexJson index) {
+    // names and the last part of ids like "us/massachusetts", so a typo of the short name still matches
+    Map<String, String> idsByName = new LinkedHashMap<>();
+    for (var feature : index.features) {
+      PropertiesJson properties = feature.properties;
+      if (properties.urls.containsKey("pbf")) {
+        idsByName.putIfAbsent(properties.id, properties.id);
+        idsByName.putIfAbsent(properties.id.substring(properties.id.lastIndexOf('/') + 1), properties.id);
+        idsByName.putIfAbsent(properties.name.toLowerCase(Locale.ROOT), properties.id);
+      }
+    }
+    String closest = EditDistance.closest(searchQuery.toLowerCase(Locale.ROOT).strip(), idsByName.keySet());
+    return closest == null ? null : idsByName.get(closest);
   }
 
   private static String getIfOnly(String name, String searchQuery, List<PropertiesJson> values) {
@@ -118,8 +138,10 @@ public class Geofabrik {
 
   // Geofabrik's index used to list ISO codes as arrays and has written plain strings since 2026-11, so accept both.
   record PropertiesJson(String id, String parent, String name, Map<String, String> urls,
-    @JsonProperty("iso3166-1:alpha2") @JsonFormat(with = JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY) List<String> iso3166_1,
-    @JsonProperty("iso3166-2") @JsonFormat(with = JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY) List<String> iso3166_2
+    @JsonProperty("iso3166-1:alpha2")
+    @JsonFormat(with = JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY) List<String> iso3166_1,
+    @JsonProperty("iso3166-2")
+    @JsonFormat(with = JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY) List<String> iso3166_2
   ) {
     List<String> ids() {
       List<String> result = new ArrayList<>(List.of(id, name));

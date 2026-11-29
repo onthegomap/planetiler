@@ -200,6 +200,23 @@ tileserver-gl-light output.mbtiles
 
 Then open http://localhost:8080 to view tiles.
 
+### Scripts and long runs
+
+- **Exit codes:** `0` when output was successfully written, `1` when the run failed (an `ERROR` line says
+  why), `130` when stopped with Ctrl-C. A stopped run deletes its temporary files and the unfinished output.
+- **Output:** everything planetiler prints goes to standard output. A successful run ends with
+  `Wrote <file> (<size>, <n> tiles)`, also with `-q` / `--quiet`, which leaves out everything else but warnings and
+  errors. Output has no color codes unless it goes to a terminal (or `CI=true` is set); `--color=false` or `NO_COLOR=1`
+  turns color off, `--color=true` forces it on.
+- **Long runs:** Monaco takes seconds, but inputs over about 1GB (large countries, continents, the planet) may take
+  minutes to hours. You can use `--loginterval=1m` to print progress less often than every 10 seconds.
+- **Checking the output:** `planetiler stats <archive>` writes the size of each layer in each tile to a
+  `.layerstats.tsv.gz` file next to it, `planetiler compare <a> <b>` compares two archives tile by tile, and
+  [`pmtiles show`](https://docs.protomaps.com/pmtiles/cli) prints the metadata and layers of a `.pmtiles` file.
+- **Custom maps in YAML:** the format is described in [planetiler-custommap](planetiler-custommap/README.md), with a
+  JSON schema for editors in [planetiler.schema.json](planetiler-custommap/planetiler.schema.json).
+  `planetiler verify <schema.yml>` runs the examples a schema lists as tests, and `--watch` re-runs them on each change.
+
 ## Generating a Map of the World
 
 See [PLANET.md](PLANET.md).
