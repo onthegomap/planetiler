@@ -48,6 +48,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -289,9 +290,9 @@ public class TestUtils {
         case UNKNOWN -> throw new IllegalArgumentException("cannot decompress \"UNKNOWN\"");
       };
       List<ComparableFeature> decoded = switch (tileFormat) {
-        case MLT -> MltDecoder.decodeMlTile(bytes).layers().stream().flatMap(layer -> layer.features().stream()
-          .map(feature -> feature(scale(feature.geometry(), 256.0 / layer.tileExtent()), layer.name(),
-            feature.properties(), feature.id())))
+        case MLT -> MltDecoder.decodeMlTile(bytes).getLayerStream().flatMap(layer -> layer.features().stream()
+          .map(feature -> feature(scale(feature.getGeometry(), 256.0 / layer.tileExtent()), layer.name(),
+            mltProperties(feature), feature.getId())))
           .toList();
         case UNKNOWN, MVT -> VectorTile.decode(bytes).stream()
           .map(
@@ -544,6 +545,13 @@ public class TestUtils {
     }
   }
 
+
+  /** Returns the properties of a feature decoded from MLT, with an entry for each null value too. */
+  public static Map<String, Object> mltProperties(org.maplibre.mlt.data.Feature feature) {
+    Map<String, Object> result = new HashMap<>();
+    feature.getProperties().forEach(property -> result.put(property.getName(), property.getValue(feature.getIndex())));
+    return result;
+  }
 
   public static ComparableFeature feature(Geometry geom, String layer, Map<String, Object> attrs, long id) {
     return new ComparableFeature(new NormGeometry(geom), layer, attrs, id);

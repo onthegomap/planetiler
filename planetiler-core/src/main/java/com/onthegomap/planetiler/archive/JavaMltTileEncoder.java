@@ -19,11 +19,12 @@ import java.util.stream.Collectors;
 import org.maplibre.mlt.converter.ConversionConfig;
 import org.maplibre.mlt.converter.FeatureTableOptimizations;
 import org.maplibre.mlt.converter.MltConverter;
-import org.maplibre.mlt.converter.mvt.ColumnMapping;
-import org.maplibre.mlt.converter.mvt.ColumnMappingConfig;
-import org.maplibre.mlt.converter.mvt.MapboxVectorTile;
+import org.maplibre.mlt.converter.ColumnMapping;
+import org.maplibre.mlt.converter.ColumnMappingConfig;
+import org.maplibre.mlt.data.MapboxVectorTile;
 import org.maplibre.mlt.data.Feature;
 import org.maplibre.mlt.data.Layer;
+import org.maplibre.mlt.data.MVTFeature;
 
 /**
  * Encodes tiles to MLT with the pure-Java encoder of {@code org.maplibre:mlt}, which works on every platform. Mixed
@@ -51,13 +52,12 @@ final class JavaMltTileEncoder implements TileEncoder {
     StringColumns stringColumns = config.mltSharedDictionaries() ? StringColumns.find(mltInput) : StringColumns.NONE;
     ColumnMappingConfig columnMappings = stringColumns.all().isEmpty() ? EMPTY_COLUMN_MAPPING :
       ColumnMappingConfig.of(MATCH_ALL, List.of(new ColumnMapping(stringColumns.all(), true)));
-    var tilesetMetadata = MltConverter.createTilesetMetadata(mltInput, columnMappings, includeIds, true, false);
     var conversionConfig = ConversionConfig.builder()
       .includeIds(includeIds)
       .useFastPFOR(config.mltFastPfor())
       .useFSST(config.mltFsst())
-      .mismatchPolicy(ConversionConfig.TypeMismatchPolicy.COERCE)
-      .optimizations(mltInput.layers().stream().collect(Collectors.toMap(
+      .typeMismatchPolicy(ConversionConfig.TypeMismatchPolicy.COERCE)
+      .optimizations(mltInput.getLayerStream().collect(Collectors.toMap(
         Layer::name,
         layer -> {
           Set<String> layerStringColumns = stringColumns.byLayer().get(layer.name());
@@ -67,11 +67,12 @@ final class JavaMltTileEncoder implements TileEncoder {
         }
       )))
       .preTessellatePolygons(config.mltTessellatePolygons())
-      .outlineFeatureTableNames(config.mltPolygonOutline() ? List.of("ALL") : null)
+      .outlineFeatureTableNames(config.mltPolygonOutline() ? List.of("ALL") : List.of())
       .useMortonEncoding(true)
       .build();
+    var tilesetMetadata = MltConverter.createTilesetMetadata(mltInput, conversionConfig, columnMappings, includeIds);
     try {
-      var mlt = MltConverter.convertMvt(mltInput, tilesetMetadata, conversionConfig, null);
+      var mlt = MltConverter.encode(mltInput, tilesetMetadata, conversionConfig, null);
       return new Encoded(mlt, TileSizeStats.computeMltTileStats(tile, mltInput, mlt));
     } catch (IOException e) {
       throw new UncheckedIOException(e);
@@ -108,7 +109,12 @@ final class JavaMltTileEncoder implements TileEncoder {
         properties.put(keys.get(tags[i]), values.get(tags[i + 1]));
       }
       try {
-        features.add(new Feature(id, geometry.decodeToExtent(), properties));
+        features.add(MVTFeature.builder()
+          .index(features.size())
+          .id(id)
+          .geometry(geometry.decodeToExtent())
+          .properties(properties)
+          .build());
       } catch (GeometryException e) {
         e.log(stats, "mlt_feature", "Error converting to MLT " + properties);
       }
@@ -133,20 +139,20 @@ final class JavaMltTileEncoder implements TileEncoder {
       Map<String, Integer> valueCounts = new HashMap<>();
       Set<String> notStringColumns = new HashSet<>();
       int numRepeats = 0;
-      for (var layer : mltInput.layers()) {
+      for (var layer : mltInput.getLayers()) {
         for (var feature : layer.features()) {
-          for (var entry : feature.properties().entrySet()) {
-            if (entry.getValue() instanceof String value) {
+          for (var property : feature.getProperties()) {
+            if (property.getValue(feature.getIndex()) instanceof String value) {
               if (numRepeats < MIN_REPEATED_STRINGS) {
                 int count = valueCounts.merge(value, 1, Integer::sum);
                 if (count > 1) {
                   numRepeats += count == 2 ? 2 : 1;
                 }
               }
-              all.add(entry.getKey());
-              byLayer.computeIfAbsent(layer.name(), name -> new HashSet<>()).add(entry.getKey());
+              all.add(property.getName());
+              byLayer.computeIfAbsent(layer.name(), name -> new HashSet<>()).add(property.getName());
             } else {
-              notStringColumns.add(entry.getKey());
+              notStringColumns.add(property.getName());
             }
           }
         }
