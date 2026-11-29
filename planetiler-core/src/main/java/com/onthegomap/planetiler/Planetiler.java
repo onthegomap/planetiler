@@ -1574,8 +1574,13 @@ public class Planetiler {
     }
     String viewHint = output.format() == TileArchiveConfig.Format.PMTILES ?
       ". View it on https://pmtiles.io" : "";
-    LogUtil.RESULT_LOGGER.info("Wrote {} ({}B, {} tiles){}", outputName(), format.storage(output.size(), false),
-      format.integer(tilesWritten), viewHint);
+    LogUtil.RESULT_LOGGER.atInfo()
+      .setMessage("Wrote {} ({}B, {} tiles){}")
+      .addArgument(this::outputName)
+      .addArgument(() -> format.storage(output.size(), false))
+      .addArgument(() -> format.integer(tilesWritten))
+      .addArgument(viewHint)
+      .log();
     UNTIMED_LOGGER.info("");
   }
 
