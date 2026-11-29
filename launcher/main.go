@@ -41,9 +41,11 @@ func main() {
 		check(fmt.Errorf("--aot must be auto, off or train, got %q", aot))
 	}
 
-	if extractJar {
+	// `planetiler extract-jar` or `--extract-jar` both work
+	if extractJar || (len(rest) > 0 && rest[0] == "extract-jar") {
 		check(extract(".", func(name string) bool { return name == "planetiler.jar" }))
-		fmt.Println("wrote planetiler.jar")
+		fmt.Println("wrote planetiler.jar, which only includes the native libraries for " + runtime.GOOS + "/" +
+			runtime.GOARCH + " (download release planetiler.jar for all platform support)")
 		return
 	}
 

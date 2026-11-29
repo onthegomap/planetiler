@@ -4,6 +4,7 @@ import static com.google.common.net.HttpHeaders.*;
 
 import com.onthegomap.planetiler.config.PlanetilerConfig;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.net.http.HttpHeaders;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -125,7 +126,7 @@ public class StubDownloader extends Downloader {
   }
 
   @Override
-  Response sendOverNetwork(Downloader.Request request) {
+  Response sendOverNetwork(Downloader.Request request) throws IOException {
     sent.add(request);
     String url = request.url();
     String range = request.headers().get(RANGE);

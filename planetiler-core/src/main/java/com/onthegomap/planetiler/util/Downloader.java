@@ -22,6 +22,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 import java.net.http.HttpHeaders;
+import java.nio.channels.UnresolvedAddressException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -102,6 +103,8 @@ public class Downloader implements Closeable {
     "Free up space, or download the sources to another disk.");
   private final RateLimiter rateLimiter;
   private final Semaphore globalRequestLimiter;
+  // Set once any server responded, so later connection failures look like a hiccup worth retrying, not being offline.
+  private volatile boolean reachedNetwork;
 
   static {
     // HttpURLConnection keeps only 5 idle connections per server for reuse by default, limiting the throughput of many
@@ -460,7 +463,8 @@ public class Downloader implements Closeable {
   /**
    * Runs {@code attempt}, a request to {@code url}, retrying errors that might go away.
    *
-   * @throws RequestFailedException if it still fails after all retries
+   * @throws RequestFailedException if it still fails after all retries, or right away if the first request looks like
+   *                                we are offline.
    */
   private <T> T withRetries(String url, String description, Callable<T> attempt) throws IOException {
     return withRetries(url, description, () -> 0, attempt);
@@ -476,11 +480,20 @@ public class Downloader implements Closeable {
     while (true) {
       long progressBefore = progress.getAsLong();
       try {
-        return attempt.call();
+        T result = attempt.call();
+        reachedNetwork = true;
+        return result;
       } catch (IOException e) {
         int retriesRemaining = config.httpRetries() - retry;
+        boolean offline = looksOffline(e);
+        if (!offline) {
+          reachedNetwork = true;
+        }
         if (!isRetryable(e)) {
           throw e;
+        } else if (offline && !reachedNetwork) {
+          // Fail fast without waiting for retries if offline
+          throw new RequestFailedException(url, retry, e);
         } else if (progress.getAsLong() > progressBefore) {
           // if we downloaded some bytes then the initial request succeeded and the server closed the idle connection;
           // in that case, restart the request where we left off and don't count against our retries
@@ -505,6 +518,13 @@ public class Downloader implements Closeable {
   // Short waits are routine, but a long one gets logged by default so the run doesn't look stuck.
   static boolean isLongRetryWait(Duration wait) {
     return wait.compareTo(LONG_RETRY_WAIT) >= 0;
+  }
+
+  // A refused connection also comes as a ConnectException but means the server is there, so it still gets retried.
+  private static boolean looksOffline(IOException e) {
+    return Exceptions.hasCause(e, UnresolvedAddressException.class) ||
+      Exceptions.hasCause(e, UnknownHostException.class) ||
+      Exceptions.hasCause(e, NoRouteToHostException.class);
   }
 
   private static boolean isRetryable(IOException e) {

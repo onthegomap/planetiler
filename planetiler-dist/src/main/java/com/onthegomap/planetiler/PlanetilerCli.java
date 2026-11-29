@@ -230,6 +230,12 @@ public class PlanetilerCli {
         "show option values and where each came from, details of each stage, and stack traces for errors")
       .section("Other commands");
     listedTasks(false).forEach(task -> page.row(task.usage(), task.description()));
+    if (ArgumentHelp.wasStartedByLauncher()) {
+      // The launcher handles these itself (launcher/main.go).
+      page
+        .row("setup", "train the warm-up cache once so later runs are faster")
+        .row("extract-jar", "extract the bundled planetiler.jar to the current directory");
+    }
     return page
       .line()
       .line("Options for a profile or command:  " + ArgumentHelp.planetilerCommand("<profile or command> --help"))

@@ -109,7 +109,7 @@ Notes:
 - On macOS, files downloaded with `curl` run directly. Files downloaded in a browser are quarantined by Gatekeeper, so
   run `xattr -d com.apple.quarantine ./planetiler` first.
 - On Windows, SmartScreen may warn about the unsigned executable.
-- To extract the bundled `planetiler.jar` back out, run `planetiler --extract-jar`. It only includes the native
+- To extract the bundled `planetiler.jar` back out, run `planetiler extract-jar`. It only includes the native
   libraries for this platform; use the release's `planetiler.jar` for a jar that runs anywhere.
 
 Run `planetiler setup` once to build a warm-up AOT cache that makes every later run start faster. Launcher options:

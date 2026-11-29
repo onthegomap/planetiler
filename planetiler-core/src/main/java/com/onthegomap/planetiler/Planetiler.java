@@ -1309,7 +1309,7 @@ public class Planetiler {
       // no source gets read, and the bounds come from the run that wrote the feature DB
       restoreSourceInfo();
     } else {
-      ensureInputFilesExist();
+      ensureInputFilesExist(verbose);
       addOsmBoundsFallback();
     }
     List<Step> steps = steps();
@@ -1561,10 +1561,10 @@ public class Planetiler {
     if (UNTIMED_LOGGER.isInfoEnabled()) {
       UNTIMED_LOGGER.info("");
       if (acknowledgments != null) {
-        UNTIMED_LOGGER.info(AnsiColors.dim(acknowledgments.strip()));
+        UNTIMED_LOGGER.info(acknowledgments.strip());
       }
-      UNTIMED_LOGGER.info(AnsiColors.dim("Questions or issues: https://github.com/onthegomap/planetiler"));
-      UNTIMED_LOGGER.info(AnsiColors.dim("Sponsor planetiler: https://github.com/sponsors/onthegomap"));
+      UNTIMED_LOGGER.info("Questions or issues: https://github.com/onthegomap/planetiler");
+      UNTIMED_LOGGER.info("Support planetiler development: https://github.com/sponsors/onthegomap");
       // Only the launcher builds the warm-up cache with one command, under java -jar it takes two runs with JVM flags.
       if (ArgumentHelp.wasStartedByLauncher() && !ProcessInfo.usesAotCache()) {
         UNTIMED_LOGGER.info("Tip: run `{}` once to make every later run start faster.",
@@ -1997,7 +1997,7 @@ public class Planetiler {
    *
    * @throws IllegalArgumentException if any source is missing
    */
-  private void ensureInputFilesExist() {
+  private void ensureInputFilesExist(boolean listEachFile) {
     Set<Path> queued = toDownload.stream().map(ToDownload::path).collect(Collectors.toSet());
     // a source can have many files (one per URL), so list each source once
     Map<String, List<InputPath>> missing = new LinkedHashMap<>();
@@ -2018,16 +2018,26 @@ public class Planetiler {
     missing.forEach((id, files) -> {
       Path first = files.getFirst().path;
       message.append("\n  ").append(id).append(": ");
-      if (files.size() > 1) {
-        message.append(FileUtils.displayPath(first.getParent())).append("/ (").append(files.size()).append(" files)");
+      if (files.size() == 1) {
+        message.append(FileUtils.displayPath(first)).append(partialNote(first));
+      } else if (listEachFile) {
+        message.append(files.size()).append(" files");
+        for (InputPath file : files) {
+          message.append("\n    ").append(FileUtils.displayPath(file.path)).append(partialNote(file.path));
+        }
       } else {
-        message.append(FileUtils.displayPath(first)).append(Files.exists(first) ? " (only partially downloaded)" : "");
+        message.append(FileUtils.displayPath(first.getParent())).append("/ (").append(files.size())
+          .append(" files)");
       }
     });
     if (!downloadMode.enabled() && anyDownloadable) {
       message.append("\nRun without ").append(offline ? "--offline" : "--download=false").append(" to download them.");
     }
     throw new IllegalArgumentException(message.toString());
+  }
+
+  private static String partialNote(Path path) {
+    return Files.exists(path) ? " (only partially downloaded)" : "";
   }
 
   private sealed interface Stage {

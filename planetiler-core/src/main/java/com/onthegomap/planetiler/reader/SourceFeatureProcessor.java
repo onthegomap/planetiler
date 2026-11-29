@@ -113,9 +113,10 @@ public class SourceFeatureProcessor<F extends SourceFeature> {
   public static void process(String stageName, List<SourceReader> sources, List<SourceProgress> alsoRunning,
     FeatureGroup writer, PlanetilerConfig config, Profile profile, Stats stats) {
     boolean readTogether = sources.size() > 1;
-    var timer = stats.startStage(stageName, readTogether ?
-      "Running in parallel: " + sources.stream().map(it -> it.name()).collect(Collectors.joining(", ")) :
-      "Starting...");
+    var timer = readTogether ?
+      stats.startStage(stageName,
+        "Running in parallel: " + sources.stream().map(SourceReader::name).collect(Collectors.joining(", "))) :
+      stats.startStage(stageName);
     try {
       // Use one reader per source so that a source that waits on range requests doesn't hold up other ones.
       int readThreads = Math.min(sources.size(), config.threads());
