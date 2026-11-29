@@ -672,7 +672,11 @@ public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, 
         geoe.log(stats, "postprocess_layer",
           "Caught error postprocessing features for " + entity + " on " + tileCoord, config.logJtsExceptions());
       } else if (e instanceof Error err) {
-        LOGGER.error("Caught fatal error postprocessing features {} {}", entity, tileCoord, e);
+        LOGGER.atDebug().setMessage("Fatal error postprocessing features {} {}: {}")
+          .addArgument(entity)
+          .addArgument(tileCoord)
+          .addArgument(err::toString)
+          .log();
         throw err;
       } else {
         LOGGER.error("Caught error postprocessing features {} {}", entity, tileCoord, e);

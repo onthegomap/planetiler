@@ -8,7 +8,9 @@ import com.onthegomap.planetiler.config.Arguments;
 import com.onthegomap.planetiler.config.PlanetilerConfig;
 import com.onthegomap.planetiler.reader.remote.CachedRangeFile;
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.UnknownHostException;
+import java.nio.channels.UnresolvedAddressException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -396,7 +398,7 @@ class DownloaderTest {
   void testSendWithRetriesReadsBodyAndDoesNotRetryClientErrors() throws Exception {
     var downloader = new StubDownloader(config) {
       @Override
-      Response sendOverNetwork(Downloader.Request request) {
+      Response sendOverNetwork(Downloader.Request request) throws IOException {
         super.sendOverNetwork(request);
         return request.body().equals("bad") ?
           response(request, 400, Map.of(), bytes("Query is malformed:\n line 1")) :
@@ -538,7 +540,57 @@ class DownloaderTest {
     var exception =
       assertThrows(Downloader.RequestFailedException.class, () -> downloader.fetchTail("http://host/x", 1));
     assertEquals("Can't reach host (no network connection?). Try again later.", exception.getMessage());
-    assertEquals(config.httpRetries(), retries.get());
+    assertEquals(0, retries.get());
+  }
+
+  @Test
+  void testUnresolvedHostFailsRightAway() {
+    var downloader = new StubDownloader(config) {
+      @Override
+      Response sendOverNetwork(Downloader.Request request) throws IOException {
+        // what the JDK's HttpClient throws when the host name doesn't resolve, e.g. without a network connection
+        var unresolved = new ConnectException();
+        unresolved.initCause(new UnresolvedAddressException());
+        throw unresolved;
+      }
+    };
+
+    assertThrows(Downloader.RequestFailedException.class, () -> downloader.fetchTail("http://host/x", 1));
+    assertEquals(List.of(), downloader.retryWaits());
+  }
+
+  @Test
+  void testRefusedConnectionGetsRetried() {
+    var downloader = new StubDownloader(config) {
+      @Override
+      Response sendOverNetwork(Downloader.Request request) throws IOException {
+        throw new ConnectException("Connection refused");
+      }
+    };
+
+    assertThrows(Downloader.RequestFailedException.class, () -> downloader.fetchTail("http://host/x", 1));
+    assertEquals(config.httpRetries(), downloader.retryWaits().size());
+  }
+
+  @Test
+  void testUnreachableHostGetsRetriedOnceTheNetworkWorked() throws IOException {
+    var downloader = new StubDownloader(config) {
+      boolean offline = false;
+
+      @Override
+      Response sendOverNetwork(Downloader.Request request) throws IOException {
+        if (offline) {
+          throw new UnknownHostException("host");
+        }
+        return super.sendOverNetwork(request);
+      }
+    };
+    downloader.put("http://host/x", bytes("abc"));
+    downloader.fetchTail("http://host/x", 1);
+    downloader.offline = true;
+
+    assertThrows(Downloader.RequestFailedException.class, () -> downloader.fetchTail("http://host/x", 1));
+    assertEquals(config.httpRetries(), downloader.retryWaits().size());
   }
 
   @Test

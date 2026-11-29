@@ -95,30 +95,35 @@ public interface Stats extends AutoCloseable {
    * sets the "stage" prefix that shows up in the logs to {@code name} until the stage finishes.
    */
   default Timers.Finishable startStage(String name, boolean log) {
-    return startStage(name, log ? "Starting..." : null);
+    if (!log) {
+      return timers().startTimer(name, false);
+    }
+    String previousStage = LogUtil.getStage();
+    LogUtil.setStage(name);
+    return restoreStageWhenStopped(previousStage, timers().startTimer(name, true));
   }
 
   /**
-   * Same as {@link #startStage(String)} except logs {@code startMessage} instead of "Starting..." when it starts, or
-   * behaves like {@link #startStageQuietly(String)} if {@code startMessage} is null.
+   * Same as {@link #startStage(String)} except logs {@code heading} without the stage prefix instead of "Starting...",
+   * for a stage that runs other stages, which log their own progress.
    */
-  default Timers.Finishable startStage(String name, String startMessage) {
-    boolean log = startMessage != null;
+  default Timers.Finishable startStage(String name, String heading) {
     String previousStage = LogUtil.getStage();
-    if (log) {
-      LogUtil.setStage(name);
-    }
-    var timer = timers().startTimer(name, startMessage);
+    // Logged before the prefix changes, so it reads as a heading for the stages that run inside this one.
+    var timer = timers().startTimer(name, heading);
+    LogUtil.setStage(name);
+    return restoreStageWhenStopped(previousStage, timer);
+  }
+
+  private static Timers.Finishable restoreStageWhenStopped(String previousStage, Timers.Finishable timer) {
     return new Timers.Finishable() {
       @Override
       public void stop() {
         timer.stop();
-        if (log) {
-          if (previousStage == null) {
-            LogUtil.clearStage();
-          } else {
-            LogUtil.setStage(previousStage);
-          }
+        if (previousStage == null) {
+          LogUtil.clearStage();
+        } else {
+          LogUtil.setStage(previousStage);
         }
       }
 
