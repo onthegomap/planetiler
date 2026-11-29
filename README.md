@@ -66,40 +66,42 @@ planetiler --help
 
 An experimental single executable that bundles `planetiler.jar` and a minimal Java runtime, so you don't need to
 install Java. Download the one for your platform from the
-[latest snapshot release](https://github.com/onthegomap/planetiler/releases/latest-main), extract it, and run it.
+[latest release](https://github.com/onthegomap/planetiler/releases/latest), extract it, and run it. Builds of the latest
+`main` have the same file names in the [latest-main](https://github.com/onthegomap/planetiler/releases/latest-main)
+release.
 
 **macOS (Apple Silicon)**
 
 ```bash
-curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_snapshot_darwin_arm64.tar.gz | tar -xz
+curl -fL https://github.com/onthegomap/planetiler/releases/latest/download/planetiler_darwin_arm64.tar.gz | tar -xz
 ./planetiler --help
 ```
 
 **macOS (Intel)**
 
 ```bash
-curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_snapshot_darwin_amd64.tar.gz | tar -xz
+curl -fL https://github.com/onthegomap/planetiler/releases/latest/download/planetiler_darwin_amd64.tar.gz | tar -xz
 ./planetiler --help
 ```
 
 **Linux (x86-64):**
 
 ```bash
-curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_snapshot_linux_amd64.tar.gz | tar -xz
+curl -fL https://github.com/onthegomap/planetiler/releases/latest/download/planetiler_linux_amd64.tar.gz | tar -xz
 ./planetiler --help
 ```
 
 **Linux (ARM64):**
 
 ```bash
-curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_snapshot_linux_arm64.tar.gz | tar -xz
+curl -fL https://github.com/onthegomap/planetiler/releases/latest/download/planetiler_linux_arm64.tar.gz | tar -xz
 ./planetiler --help
 ```
 
 **Windows (x86-64, PowerShell):**
 
 ```powershell
-curl.exe -fLo planetiler.zip https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_snapshot_windows_amd64.zip; Expand-Archive planetiler.zip .
+curl.exe -fLo planetiler.zip https://github.com/onthegomap/planetiler/releases/latest/download/planetiler_windows_amd64.zip; Expand-Archive planetiler.zip .
 .\planetiler.exe --help
 ```
 
