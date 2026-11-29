@@ -595,6 +595,15 @@ public class Arguments {
     warnAboutUnknownOptions();
   }
 
+  /**
+   * Like {@link #printHelpOrCheckOptions(String)}, with {@code examples} of what may follow the command (e.g.
+   * {@code old.pmtiles new.pmtiles}) at the top of the help.
+   */
+  public void printHelpOrCheckOptions(String usage, List<String> examples) {
+    printHelpIfRequested(all -> ArgumentHelp.commandHelp(options(), usage, examples, all));
+    warnAboutUnknownOptions();
+  }
+
   /** Like {@link #printHelpOrCheckOptions(String)}, with the help from {@code helpText}. */
   public void printHelpOrCheckOptions(HelpText helpText) {
     printHelpIfRequested(helpText);

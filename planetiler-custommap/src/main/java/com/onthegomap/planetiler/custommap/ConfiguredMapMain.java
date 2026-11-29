@@ -17,6 +17,8 @@ import java.nio.file.Path;
  */
 public class ConfiguredMapMain {
 
+  private static final String GEOFABRIK_PREFIX = "geofabrik:";
+
   /*
    * Main entrypoint
    */
@@ -55,11 +57,22 @@ public class ConfiguredMapMain {
     var profile = new ConfiguredProfile(schema, rootContext);
     planetiler.setProfile(profile).readSourcesTogether();
 
+    // With one Geofabrik extract, --area picks another one, like for the built-in profiles.
+    boolean oneExtract = profile.sources().stream().filter(ConfiguredMapMain::isGeofabrikExtract).count() == 1;
     for (var source : profile.sources()) {
-      configureSource(planetiler, sourcesDir, source);
+      if (oneExtract && isGeofabrikExtract(source)) {
+        planetiler.addOsmSourceForArea(source.id(), sourcesDir, source.url().substring(GEOFABRIK_PREFIX.length()));
+      } else {
+        configureSource(planetiler, sourcesDir, source);
+      }
     }
 
     planetiler.overwriteOutput(Path.of("data", "output.pmtiles")).run();
+  }
+
+  private static boolean isGeofabrikExtract(Source source) {
+    return source.type() == DataSourceType.OSM && source.localPath() == null && source.url() != null &&
+      source.url().startsWith(GEOFABRIK_PREFIX);
   }
 
   private static void configureSource(Planetiler planetiler, Path sourcesDir, Source source) {

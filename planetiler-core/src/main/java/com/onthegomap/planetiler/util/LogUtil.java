@@ -14,6 +14,8 @@ import org.slf4j.event.Level;
 public class LogUtil {
   /** A logger whose lines don't start with the elapsed time, for printing after run finishes. */
   public static final Logger UNTIMED_LOGGER = LoggerFactory.getLogger("untimed");
+  /** Like {@link #UNTIMED_LOGGER}, for what a run produced, which shows with {@code --quiet} too. */
+  public static final Logger RESULT_LOGGER = LoggerFactory.getLogger("untimed.result");
 
   private static final String STAGE_KEY = "stage";
 

@@ -112,14 +112,28 @@ public final class ArgumentHelp {
    * @param usage what follows the command in the usage line, e.g. {@code [options] <archive1> <archive2>}
    */
   public static String commandHelp(List<Arguments.Option> options, String usage, boolean all) {
-    String description = subcommandDescription == null ? null : subcommand + ": " + subcommandDescription;
-    return commandHelp(options, description, usage, all).render();
+    return commandHelp(options, usage, List.of(), all);
   }
 
-  static HelpPage commandHelp(List<Arguments.Option> options, String description, String usage, boolean all) {
+  /**
+   * Like {@link #commandHelp(List, String, boolean)}, with {@code examples} of what may follow the command (e.g.
+   * {@code old.pmtiles new.pmtiles}) above the usage line.
+   */
+  public static String commandHelp(List<Arguments.Option> options, String usage, List<String> examples, boolean all) {
+    String description = subcommandDescription == null ? null : subcommand + ": " + subcommandDescription;
+    return commandHelp(options, description, usage, examples, all).render();
+  }
+
+  static HelpPage commandHelp(List<Arguments.Option> options, String description, String usage,
+    List<String> examples, boolean all) {
     var page = HelpPage.create().line(title()).line();
     if (description != null) {
       page.line(description).line();
+    }
+    if (!examples.isEmpty()) {
+      page.section("Examples");
+      examples.forEach(page::planetilerCommand);
+      page.line();
     }
     return page.usage(usage)
       .append(options(options, "Options", Map.of(), group -> all));

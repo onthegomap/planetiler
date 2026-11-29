@@ -212,4 +212,13 @@ class FileUtilsTest {
     assertEquals(outside.toString(), FileUtils.displayPath(outside));
   }
 
+  @Test
+  void testClosestExistingDirectory() throws IOException {
+    Path file = tmpDir.resolve("file.txt");
+    Files.writeString(file, "x");
+    assertEquals(tmpDir, FileUtils.closestExistingDirectory(tmpDir));
+    assertEquals(tmpDir, FileUtils.closestExistingDirectory(file));
+    assertEquals(tmpDir, FileUtils.closestExistingDirectory(tmpDir.resolve(Path.of("a", "b", "c.pmtiles"))));
+    assertNull(FileUtils.closestExistingDirectory(Path.of("nonexistent-dir", "output.pmtiles")));
+  }
 }

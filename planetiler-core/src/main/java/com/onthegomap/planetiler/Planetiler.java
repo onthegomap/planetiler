@@ -165,6 +165,7 @@ public class Planetiler {
   private boolean ran = false;
   // track whether sources have been read yet to improve error message if we run out of disk
   private boolean sourcesRead = false;
+  private Thread deleteFilesWhenStopped = null;
   // most common OSM languages
   private List<String> defaultLanguages = List.of(
     "en", "ru", "ar", "zh", "ja", "ko", "fr",
@@ -1194,6 +1195,8 @@ public class Planetiler {
       throw Exceptions.<RuntimeException>throwFatalException(
         message == null || message.equals(failure.getMessage()) ? failure :
           new ExpectedFailureException(message, failure));
+    } finally {
+      keepFilesWhenStopped();
     }
   }
 
@@ -1300,6 +1303,7 @@ public class Planetiler {
     }
     FileUtils.createDirectory(tmpDir);
     FileUtils.createParentDirectories(nodeDbPath, featureDbPath, multipolygonPath, output.getLocalBasePath());
+    deleteFilesWhenStopped();
 
     if (reuseExistingFeatureDb) {
       // no source gets read, and the bounds come from the run that wrote the feature DB
@@ -1405,6 +1409,7 @@ public class Planetiler {
       } catch (IOException e) {
         throw new PlanetilerException("Unable to write to " + output, e);
       }
+      keepFilesWhenStopped();
     } finally {
       // the sources a stage hasn't read, like when an earlier one failed or nothing reads them
       FileUtils.closeAll(sources.values());
@@ -1421,6 +1426,42 @@ public class Planetiler {
       }
     } catch (Exception e) {
       throw new PlanetilerException(e);
+    }
+  }
+
+  /**
+   * Deletes the temporary files and the unfinished output when the JVM stops before the output is complete, e.g. on
+   * Ctrl-C, instead of leaving them on disk until the next run.
+   */
+  @SuppressWarnings("java:S106")
+  private void deleteFilesWhenStopped() {
+    deleteFilesWhenStopped = new Thread(() -> {
+      // Logging stops in a shutdown hook of its own, so this prints directly.
+      // --only-download leaves the output from an earlier run alone
+      boolean deleteOutput = !config.append() && !onlyDownloadSources;
+      System.out.println();
+      System.out.println("Stopped, deleting temporary files" +
+        (deleteOutput ? " and the unfinished " + outputName() : ""));
+      if (deleteOutput) {
+        output.delete();
+      }
+      FileUtils.delete(nodeDbPath, multipolygonPath);
+      // --reuse-featuredb keeps the feature DB for the next run to use
+      if (!config.reuseFeatureDb()) {
+        FileUtils.delete(featureDbPath, tmpDir);
+      }
+    }, "delete-files-when-stopped");
+    Runtime.getRuntime().addShutdownHook(deleteFilesWhenStopped);
+  }
+
+  private void keepFilesWhenStopped() {
+    if (deleteFilesWhenStopped != null) {
+      try {
+        Runtime.getRuntime().removeShutdownHook(deleteFilesWhenStopped);
+      } catch (IllegalStateException _) {
+        // already stopping
+      }
+      deleteFilesWhenStopped = null;
     }
   }
 
@@ -1443,6 +1484,7 @@ public class Planetiler {
     } else if (overwrite || config.force() || !output.existsWithTiles()) {
       // also replaces what a run that stopped before writing any tile left behind
       output.delete();
+      checkOutputWritable();
     } else {
       throw new IllegalArgumentException(outputName() + " already exists, add --force to overwrite it" +
         (output.format().supportsAppend() ? " or --append to add to it" : "") + ".");
@@ -1466,6 +1508,15 @@ public class Planetiler {
             throw new IllegalArgumentException("indexed archive \"" + p + "\" must not exist when not appending");
           }
         });
+    }
+  }
+
+  private void checkOutputWritable() {
+    Path outputPath = output.getLocalPath();
+    Path existing = outputPath == null ? null : FileUtils.closestExistingDirectory(outputPath.toAbsolutePath());
+    if (existing != null && !Files.isWritable(existing)) {
+      throw new IllegalArgumentException("Can't write " + outputName() + ": " + FileUtils.displayPath(existing) +
+        " isn't writable");
     }
   }
 
@@ -1506,25 +1557,24 @@ public class Planetiler {
   }
 
   private void logClosingLines(long tilesWritten) {
-    if (!UNTIMED_LOGGER.isInfoEnabled()) {
-      return;
-    }
     Format format = Format.defaultInstance();
-    UNTIMED_LOGGER.info("");
-    if (acknowledgments != null) {
-      UNTIMED_LOGGER.info(AnsiColors.dim(acknowledgments.strip()));
-    }
-    UNTIMED_LOGGER.info(AnsiColors.dim("Questions or issues: https://github.com/onthegomap/planetiler"));
-    UNTIMED_LOGGER.info(AnsiColors.dim("Sponsor planetiler: https://github.com/sponsors/onthegomap"));
-    // Only the launcher builds the warm-up cache with one command, under java -jar it takes two runs with JVM flags.
-    if (ArgumentHelp.wasStartedByLauncher() && !ProcessInfo.usesAotCache()) {
-      UNTIMED_LOGGER.info("Tip: run `{}` once to make every later run start faster.",
-        ArgumentHelp.planetilerCommand("setup"));
+    if (UNTIMED_LOGGER.isInfoEnabled()) {
+      UNTIMED_LOGGER.info("");
+      if (acknowledgments != null) {
+        UNTIMED_LOGGER.info(AnsiColors.dim(acknowledgments.strip()));
+      }
+      UNTIMED_LOGGER.info(AnsiColors.dim("Questions or issues: https://github.com/onthegomap/planetiler"));
+      UNTIMED_LOGGER.info(AnsiColors.dim("Sponsor planetiler: https://github.com/sponsors/onthegomap"));
+      // Only the launcher builds the warm-up cache with one command, under java -jar it takes two runs with JVM flags.
+      if (ArgumentHelp.wasStartedByLauncher() && !ProcessInfo.usesAotCache()) {
+        UNTIMED_LOGGER.info("Tip: run `{}` once to make every later run start faster.",
+          ArgumentHelp.planetilerCommand("setup"));
+      }
+      UNTIMED_LOGGER.info("");
     }
     String viewHint = output.format() == TileArchiveConfig.Format.PMTILES ?
       ". View it on https://pmtiles.io" : "";
-    UNTIMED_LOGGER.info("");
-    UNTIMED_LOGGER.info("Wrote {} ({}B, {} tiles){}", outputName(), format.storage(output.size(), false),
+    LogUtil.RESULT_LOGGER.info("Wrote {} ({}B, {} tiles){}", outputName(), format.storage(output.size(), false),
       format.integer(tilesWritten), viewHint);
     UNTIMED_LOGGER.info("");
   }

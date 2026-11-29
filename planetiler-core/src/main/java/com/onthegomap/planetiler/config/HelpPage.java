@@ -1,5 +1,6 @@
 package com.onthegomap.planetiler.config;
 
+import com.onthegomap.planetiler.util.AnsiColors;
 import com.onthegomap.planetiler.util.Terminal;
 import java.util.ArrayList;
 import java.util.List;
@@ -190,16 +191,23 @@ public final class HelpPage {
     return this;
   }
 
-  /** Returns the page laid out for the terminal's width, or a fixed width when output doesn't go to a terminal. */
+  /**
+   * Returns the page laid out for the terminal's width with bold headings (unless colors are off), or for a fixed width
+   * when output doesn't go to a terminal.
+   */
   public String render() {
     int width = Terminal.width()
       .map(columns -> Math.clamp(columns, MIN_WIDTH, MAX_WIDTH))
       .orElse(DEFAULT_WIDTH);
-    return render(width);
+    return render(width, Terminal.isTerminal());
   }
 
   /** Returns the page laid out for {@code width} columns, each line ending with a newline. */
   public String render(int width) {
+    return render(width, false);
+  }
+
+  private String render(int width, boolean boldHeadings) {
     StringBuilder result = new StringBuilder();
     for (var block : blocks) {
       switch (block) {
@@ -208,7 +216,7 @@ public final class HelpPage {
           if (!result.isEmpty() && !result.toString().endsWith("\n\n")) {
             result.append('\n');
           }
-          result.append(text).append(":\n");
+          result.append(boldHeadings ? AnsiColors.bold(text + ":") : text + ":").append('\n');
         }
         case Table table -> renderTable(table, width, result);
       }
