@@ -188,14 +188,15 @@ variable.
 
 ### View tiles locally
 
-Generate a [pmtiles](https://docs.protomaps.com/pmtiles/) tile archive by adding `--output=output.pmtiles` then
-drag and drop `output.pmtiles` to [pmtiles.io](https://pmtiles.io/).
+Planetiler writes a [pmtiles](https://docs.protomaps.com/pmtiles/) tile archive to `data/output.pmtiles` by default:
+drag and drop it onto [pmtiles.io](https://pmtiles.io/).
 
-Or with the default mbtiles output format, use [tileserver-gl-light](https://github.com/maptiler/tileserver-gl):
+Or write an mbtiles archive with `--output=data/output.mbtiles` and use
+[tileserver-gl-light](https://github.com/maptiler/tileserver-gl):
 
 ```bash
 npm install -g tileserver-gl-light
-tileserver-gl-light output.mbtiles
+tileserver-gl-light data/output.mbtiles
 ```
 
 Then open http://localhost:8080 to view tiles.

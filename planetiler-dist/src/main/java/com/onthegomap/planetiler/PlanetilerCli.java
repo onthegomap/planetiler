@@ -20,6 +20,7 @@ import com.onthegomap.planetiler.util.EditDistance;
 import com.onthegomap.planetiler.util.FailureReport;
 import com.onthegomap.planetiler.util.TileSizeStats;
 import com.onthegomap.planetiler.util.TopOsmTiles;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,7 +48,7 @@ public class PlanetilerCli {
     "PLANETILER_CACHE_DIR");
 
   private static final Task OPENMAPTILES =
-    profile("openmaptiles", "OpenMapTiles schema (default)", OpenMapTilesMain::main, "generate-openmaptiles");
+    profile("openmaptiles", "OpenMapTiles schema (default)", PlanetilerCli::openMapTiles, "generate-openmaptiles");
   private static final List<Task> TASKS = List.of(
     OPENMAPTILES,
     profile("shortbread", "Shortbread schema", bundledSchema("shortbread.yml"), "generate-shortbread"),
@@ -100,6 +101,11 @@ public class PlanetilerCli {
 
   private static Task hiddenTool(String name, EntryPoint main) {
     return new Task(name, null, false, main, List.of());
+  }
+
+  private static void openMapTiles(String[] args) {
+    OpenMapTilesMain.run(Arguments.fromArgsOrConfigFile(args)
+      .withDefault("output|mbtiles|-o", Path.of("data", "output.pmtiles")));
   }
 
   private static EntryPoint bundledSchema(String path) {
