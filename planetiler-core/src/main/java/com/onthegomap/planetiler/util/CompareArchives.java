@@ -77,8 +77,10 @@ public class CompareArchives {
     var strict = arguments.getBoolean("strict", "set to false to only fail on tile diffs", true);
     var config = PlanetilerConfig.from(arguments);
     List<String> archives = arguments.positional();
-    String usage = "[options] <archive1> <archive2>";
-    arguments.printHelpOrCheckOptions(usage);
+    String usage = "<archive1> <archive2> [options]";
+    arguments.printHelpOrCheckOptions(usage, List.of(
+      "old.pmtiles new.pmtiles",
+      "--strict=false old.mbtiles new.pmtiles"));
     if (archives.size() != 2) {
       throw new IllegalArgumentException(
         "expected 2 archives to compare, got " + archives.size() + ". Usage: " + ArgumentHelp.planetilerCommand(usage));
@@ -445,14 +447,14 @@ public class CompareArchives {
     }
     layerDiffs.merge(issue, 1L, Long::sum);
     if (verbose) {
-      LOGGER.debug("{} layer {} {}", coord, layer, issue);
+      LOGGER.info("{} layer {} {}", coord, layer, issue);
     }
   }
 
   private void recordTileDiff(TileCoord coord, String issue) {
     diffTypes.merge(issue, 1L, Long::sum);
     if (verbose) {
-      LOGGER.debug("{} {}", coord, issue);
+      LOGGER.info("{} {}", coord, issue);
     }
   }
 

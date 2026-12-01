@@ -18,11 +18,12 @@ import org.junit.jupiter.api.Test;
 import org.maplibre.mlt.converter.ConversionConfig;
 import org.maplibre.mlt.converter.FeatureTableOptimizations;
 import org.maplibre.mlt.converter.MltConverter;
-import org.maplibre.mlt.converter.mvt.ColumnMapping;
-import org.maplibre.mlt.converter.mvt.ColumnMappingConfig;
-import org.maplibre.mlt.converter.mvt.MapboxVectorTile;
+import org.maplibre.mlt.converter.ColumnMapping;
+import org.maplibre.mlt.converter.ColumnMappingConfig;
+import org.maplibre.mlt.data.MapboxVectorTile;
 import org.maplibre.mlt.data.Feature;
 import org.maplibre.mlt.data.Layer;
+import org.maplibre.mlt.data.MVTFeature;
 import org.maplibre.mlt.decoder.MltDecoder;
 
 class TileSizeStatsTest {
@@ -141,15 +142,15 @@ class TileSizeStatsTest {
     Map<String, FeatureTableOptimizations> optimizations = Map.of();
     var conversionConfig = ConversionConfig.builder().includeIds(true).useFSST(false).useFastPFOR(false)
       .optimizations(optimizations).build();
-    var mlt = MltConverter.convertMvt(mltInput, tilesetMetadata, conversionConfig, null);
+    var mlt = MltConverter.encode(mltInput, tilesetMetadata, conversionConfig, null);
     var stats = TileSizeStats.computeMltTileStats(vectorTile, mltInput, mlt);
     assertEquals(2, stats.size());
     var entry1 = stats.getFirst();
     assertEquals("a", entry1.layer());
     assertEquals(2, entry1.layerFeatures());
-    assertEquals(85, entry1.layerBytes());
+    assertEquals(73, entry1.layerBytes());
 
-    assertEquals(41, entry1.layerAttrBytes());
+    assertEquals(30, entry1.layerAttrBytes());
     assertEquals(2, entry1.layerAttrKeys());
     assertEquals(3, entry1.layerAttrValues());
     var entry2 = stats.get(1);
@@ -160,7 +161,7 @@ class TileSizeStatsTest {
     assertEquals(
       """
         z	x	y	hilbert	archived_tile_bytes	layer	layer_bytes	layer_features	layer_geometries	layer_attr_bytes	layer_attr_keys	layer_attr_values
-        3	1	2	34	999	a	85	2	2	41	2	3
+        3	1	2	34	999	a	73	2	2	30	2	3
         3	1	2	34	999	b	25	1	1	0	0	0
         """
         .trim(),
@@ -172,7 +173,7 @@ class TileSizeStatsTest {
     try (var is = Objects.requireNonNull(getClass().getResourceAsStream("/fastpfor.mlt"))) {
       var bytes = is.readAllBytes();
       var mlt = MltDecoder.decodeMlTile(bytes);
-      var mvt = new MapboxVectorTile(mlt.layers());
+      var mvt = new MapboxVectorTile(mlt.getLayerStream().toList());
       TileSizeStats.computeMltTileStats(null, mvt, bytes);
     }
   }
@@ -204,7 +205,7 @@ class TileSizeStatsTest {
           new FeatureTableOptimizations(false, false,
             List.of(new ColumnMapping("key", ":", true)))))
       .build();
-    var mlt = MltConverter.convertMvt(mltInput, tilesetMetadata, conversionConfig, null);
+    var mlt = MltConverter.encode(mltInput, tilesetMetadata, conversionConfig, null);
     var stats = TileSizeStats.computeMltTileStats(vectorTile, mltInput, mlt);
     assertEquals(1, stats.size());
     var entry1 = stats.getFirst();
@@ -212,7 +213,7 @@ class TileSizeStatsTest {
     assertEquals(2, entry1.layerFeatures());
     assertEquals(95, entry1.layerBytes());
 
-    assertEquals(50, entry1.layerAttrBytes());
+    assertEquals(51, entry1.layerAttrBytes());
     assertEquals(2, entry1.layerAttrKeys());
     assertEquals(2, entry1.layerAttrValues());
 
@@ -220,7 +221,7 @@ class TileSizeStatsTest {
     assertEquals(
       """
         z	x	y	hilbert	archived_tile_bytes	layer	layer_bytes	layer_features	layer_geometries	layer_attr_bytes	layer_attr_keys	layer_attr_values
-        3	1	2	34	999	a	95	2	2	50	2	2
+        3	1	2	34	999	a	95	2	2	51	2	2
         """
         .trim(),
       (TileSizeStats.headerRow() + String.join("", formatted)).trim());
@@ -237,7 +238,12 @@ class TileSizeStatsTest {
     Map<String, List<Feature>> layers = new TreeMap<>();
     for (var feature : features) {
       layers.computeIfAbsent(feature.layer(), layer -> new ArrayList<>())
-        .add(new Feature(feature.id(), feature.geometry().decodeToExtent(), feature.tags()));
+        .add(MVTFeature.builder()
+          .index(layers.get(feature.layer()).size())
+          .id(feature.id())
+          .geometry(feature.geometry().decodeToExtent())
+          .properties(feature.tags())
+          .build());
     }
     return new MapboxVectorTile(layers.entrySet().stream()
       .map(layer -> new Layer(layer.getKey(), layer.getValue(), VectorTile.EXTENT))

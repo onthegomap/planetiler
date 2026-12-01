@@ -93,13 +93,13 @@
         <enabled>true</enabled>
       </snapshots>
     </repository>
-    <!-- A copy of the JTS snapshot above, so builds still work if repo.eclipse.org is down (#1704) or after it
-      deletes old snapshots. Remove it once planetiler is back on a JTS release. -->
+    <!-- A copy of the JTS snapshot above and of the GeoTools artifacts that are only on osgeo, so builds still work if
+      repo.eclipse.org or repo.osgeo.org is down (#1704) or after Eclipse deletes old snapshots. -->
     <repository>
       <id>planetiler-mirror</id>
       <url>https://planetiler.onthegomap.com/maven</url>
       <releases>
-        <enabled>false</enabled>
+        <enabled>true</enabled>
       </releases>
       <snapshots>
         <enabled>true</enabled>
@@ -110,6 +110,7 @@
   <modules>
     <module>planetiler-core</module>
     <module>planetiler-openmaptiles/submodule.pom.xml</module>
+    <module>planetiler-shortbread/submodule.pom.xml</module>
     <module>planetiler-custommap</module>
     <module>planetiler-benchmarks</module>
     <module>planetiler-fuzz</module>
@@ -127,7 +128,7 @@
       <dependency>
         <groupId>org.commonmark</groupId>
         <artifactId>commonmark</artifactId>
-        <version>0.30.0</version>
+        <version>0.33.0</version>
       </dependency>
       <dependency>
         <groupId>org.junit.jupiter</groupId>

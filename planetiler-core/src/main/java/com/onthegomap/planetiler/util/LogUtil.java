@@ -1,16 +1,25 @@
 package com.onthegomap.planetiler.util;
 
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.core.config.Configurator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.slf4j.event.Level;
 
 /**
- * Wrapper for SLF4j {@link MDC} log utility to prepend {@code [stage]} to log output.
+ * Wrapper for SLF4j {@link MDC} log utility to prepend {@code [stage]} to log output, and to change how much gets
+ * logged.
  */
 public class LogUtil {
-
-  private LogUtil() {}
+  /** A logger whose lines don't start with the elapsed time, for printing after run finishes. */
+  public static final Logger UNTIMED_LOGGER = LoggerFactory.getLogger("untimed");
+  /** Like {@link #UNTIMED_LOGGER}, for what a run produced, which shows with {@code --quiet} too. */
+  public static final Logger RESULT_LOGGER = LoggerFactory.getLogger("untimed.result");
 
   private static final String STAGE_KEY = "stage";
+
+  private LogUtil() {}
 
   /** Prepends {@code [stage]} to all subsequent logs from this thread. */
   public static void setStage(String stage) {
@@ -37,10 +46,17 @@ public class LogUtil {
     }
   }
 
-  /** Runs {@code task} with {@code [stage]} prepended to the logs from this thread, then goes back to the stage before. */
+  /**
+   * Runs {@code task} with {@code [stage]} prepended to the logs from this thread (nothing if {@code stage} is null),
+   * then goes back to the stage before.
+   */
   public static void runInStage(String stage, Runnable task) {
     String previousStage = getStage();
-    setStage(stage);
+    if (stage == null) {
+      clearStage();
+    } else {
+      setStage(stage);
+    }
     try {
       task.run();
     } finally {
@@ -50,5 +66,13 @@ public class LogUtil {
         setStage(previousStage);
       }
     }
+  }
+
+  /**
+   * Logs only messages at {@code level} or above from now on, from every logger that doesn't set its own level: e.g.
+   * {@link Level#DEBUG} for {@code --verbose} or {@link Level#WARN} for {@code --quiet}.
+   */
+  public static void setLevel(Level level) {
+    Configurator.setRootLevel(org.apache.logging.log4j.Level.valueOf(level.name()));
   }
 }

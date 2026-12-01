@@ -26,6 +26,7 @@ import com.onthegomap.planetiler.geo.TileCoord;
 import com.onthegomap.planetiler.geo.TileOrder;
 import com.onthegomap.planetiler.mbtiles.Mbtiles;
 import com.onthegomap.planetiler.pmtiles.ReadablePmtiles;
+import com.onthegomap.planetiler.pmtiles.WriteablePmtiles;
 import com.onthegomap.planetiler.reader.FileFormatException;
 import com.onthegomap.planetiler.reader.ShapefileOptions;
 import com.onthegomap.planetiler.reader.SimpleFeature;
@@ -3210,15 +3211,15 @@ class PlanetilerTests {
     Path osm = tempDir.resolve("sources").resolve("monaco.osm.pbf");
     markAsPartialDownload(TestUtils.pathToResource("monaco-latest.osm.pbf"), osm);
 
-    // parquet sources read the ranges a cached run fetched without --download
-    Planetiler.create(Arguments.fromArgs("--tmpdir=" + tempDir.resolve("data")))
+    // parquet sources read the ranges a cached run fetched while offline
+    Planetiler.create(Arguments.fromArgs("--tmpdir=" + tempDir.resolve("data"), "--download=false"))
       .setProfile((SourceFeature source, FeatureCollector features) -> features.polygon("buildings"))
       .addParquetSource("parquet", parquet, "http://host/boston.parquet")
       .setOutput(tempDir.resolve("parquet.mbtiles"))
       .run();
 
     // other sources can only be read complete
-    var planetiler = Planetiler.create(Arguments.fromArgs("--tmpdir=" + tempDir.resolve("data")))
+    var planetiler = Planetiler.create(Arguments.fromArgs("--tmpdir=" + tempDir.resolve("data"), "--download=false"))
       .setProfile(new Profile.NullProfile())
       .addOsmSource("osm", osm, "http://host/monaco.osm.pbf")
       .setOutput(tempDir.resolve("osm.mbtiles"));
@@ -3624,7 +3625,7 @@ class PlanetilerTests {
       TileCoord.ofXYZ(1, 1, 1),
       // TileCoord.ofXYZ(2, 2, 2), - within bounds but outside of triangle
       TileCoord.ofXYZ(2, 3, 2)
-      // TileCoord.ofXYZ(3, 2, 2), TileCoord.ofXYZ(3, 3, 2) - within triangle but outside of bounds
+    // TileCoord.ofXYZ(3, 2, 2), TileCoord.ofXYZ(3, 3, 2) - within triangle but outside of bounds
     ), result.tiles.keySet());
   }
 
@@ -3735,9 +3736,11 @@ class PlanetilerTests {
         .addParquetSource("water", tempDir.resolve("water.parquet"), "http://host/water.parquet")
         .setOutput(tempDir.resolve("output.mbtiles"));
 
-    var exception = assertThrows(Planetiler.PlanetilerException.class, planetiler::run);
+    var exception = assertThrows(Planetiler.ExpectedFailureException.class, planetiler::run);
+    // the message says what to do, and the cause is what stopped the run
     assertEquals((overrideUrl ? "http://host/water.zip" : zip.toString()) +
-      " is not a valid parquet file, download it from http://host/water.parquet", exception.getCause().getMessage());
+      " is not a valid parquet file, download it from http://host/water.parquet", exception.getMessage());
+    assertEquals("Error occurred during stage water", exception.getCause().getMessage());
   }
 
   private Planetiler shapefileUrlsSource(List<String> urls, Set<Long> featureIds, String... args)
@@ -4037,5 +4040,135 @@ class PlanetilerTests {
     String helpAll = planetiler.help(true);
     assertTrue(helpAll.contains("\nSources:\n"), helpAll);
     assertTrue(helpAll.contains("  --water-path=<file> "), helpAll);
+  }
+
+  @Test
+  void testTilePostProcessorRunsOnTilesWithSameContents() throws Exception {
+    ForwardingProfile profile = new ForwardingProfile() {
+      @Override
+      public String name() {
+        return "test";
+      }
+    };
+    profile.registerFeatureHandler((in, features) -> features.polygon("water")
+      .setZoomRange(0, 6)
+      .setAttr("kind", "ocean"));
+    // a tile post-processor whose output depends on the tile coordinate, not only on the features in the tile
+    profile.registerHandler(
+      (ForwardingProfile.TilePostProcessor) (tileCoord, layers) -> tileCoord.x() % 2 == 1 ? Map.of() : layers);
+
+    var results = runWithReaderFeaturesProfile(
+      Map.of("threads", "1", "maxzoom", "6"),
+      List.of(newReaderFeature(rectangle(-40, -40, 40, 40), Map.of())),
+      profile
+    );
+
+    assertFalse(results.tiles.isEmpty());
+    assertEquals(List.of(), results.tiles.keySet().stream().filter(tile -> tile.x() % 2 == 1).toList());
+  }
+
+  @Test
+  void testExistingOutputNeedsForce() throws IOException {
+    Path output = tempDir.resolve("output.pmtiles");
+    Files.write(output, new byte[WriteablePmtiles.INIT_SECTION + 1]);
+    var planetiler = Planetiler.create(Arguments.fromArgs("--tmpdir=" + tempDir.resolve("data")))
+      .setProfile(new Profile.NullProfile())
+      .addOsmSource("osm", TestUtils.pathToResource("monaco-latest.osm.pbf"))
+      .setOutput(output);
+
+    var exception = assertThrows(IllegalArgumentException.class, planetiler::run);
+    assertEquals(FileUtils.displayPath(output) + " already exists, add --force to overwrite it.",
+      exception.getMessage());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"output.pmtiles, 16384", "output.mbtiles, 4096"})
+  void testOutputWithoutTilesGetsReplaced(String name, int size) throws IOException {
+    // what the writer leaves when a run stops before the first tile, e.g. after Ctrl-C
+    Path output = tempDir.resolve(name);
+    Files.write(output, new byte[size]);
+
+    Planetiler.create(Arguments.fromArgs("--tmpdir=" + tempDir.resolve("data")))
+      .setProfile(new Profile.NullProfile())
+      .addOsmSource("osm", TestUtils.pathToResource("monaco-latest.osm.pbf"))
+      .setOutput(output)
+      .run();
+    assertTrue(Files.size(output) > size);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "'', true",
+    "--download, true",
+    "--offline, false",
+    "--download=false, false"
+  })
+  void testMissingSourcesGetDownloadedUnlessOffline(String arg, boolean downloads) throws IOException {
+    byte[] zip = Files.readAllBytes(TestUtils.pathToResource("shapefile.zip"));
+    var downloader = new StubDownloader(PlanetilerConfig.defaults())
+      .put("http://host/features.geojson", Files.readAllBytes(TestUtils.pathToResource("featurecollection.geojson")))
+      .put("http://host/a.zip", zip)
+      .put("http://host/b.zip", zip);
+    Path sources = tempDir.resolve("sources");
+    List<String> args = new ArrayList<>(List.of("--tmpdir=" + tempDir.resolve("data")));
+    if (!arg.isEmpty()) {
+      args.add(arg);
+    }
+    var planetiler = Planetiler.create(Arguments.fromArgs(args.toArray(String[]::new)))
+      .setDownloader(downloader)
+      .setProfile(new Profile.NullProfile())
+      .addGeoJsonSource("geojson", sources.resolve("features.geojson"), "http://host/features.geojson")
+      .addShapefileMultiUrlSource("shapefiles", sources.resolve("shapefiles"),
+        List.of("http://host/a.zip", "http://host/b.zip"), ShapefileOptions.DEFAULT)
+      .setOutput(tempDir.resolve("output.mbtiles"));
+
+    if (downloads) {
+      planetiler.run();
+      assertTrue(Files.exists(sources.resolve("features.geojson")));
+      assertTrue(Files.exists(sources.resolve("shapefiles").resolve("b.zip")));
+    } else {
+      var exception = assertThrows(IllegalArgumentException.class, planetiler::run);
+      assertEquals("""
+        2 sources are missing:
+          geojson: %s
+          shapefiles: %s/ (2 files)
+        Run without %s to download them.""".formatted(
+        FileUtils.displayPath(sources.resolve("features.geojson")),
+        FileUtils.displayPath(sources.resolve("shapefiles")),
+        arg), exception.getMessage());
+      assertEquals(List.of(), downloader.requests());
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "false, '', 1",
+    "true, '', 0",
+    "true, --download, 1",
+    "true, --refresh-sources, 1"
+  })
+  void testOvertureReadsMirrorOnDiskUnlessAskedToDownload(boolean mirrorOnDisk, String arg, int expectedLookups)
+    throws IOException {
+    Path overture = tempDir.resolve("overture");
+    if (mirrorOnDisk) {
+      Path file = overture.resolve("theme=buildings").resolve("type=building").resolve("boston.parquet");
+      FileUtils.createParentDirectories(file);
+      Files.copy(TestUtils.pathToResource("parquet").resolve("boston.parquet"), file);
+    }
+    List<Envelope> lookups = new CopyOnWriteArrayList<>();
+    List<String> args = new ArrayList<>(List.of("--tmpdir=" + tempDir.resolve("data")));
+    if (!arg.isEmpty()) {
+      args.add(arg);
+    }
+
+    Planetiler.create(Arguments.fromArgs(args.toArray(String[]::new)))
+      .setOvertureStac(recordingOvertureStac(lookups))
+      .setProfile(new Profile.NullProfile())
+      .addOsmSource("osm", TestUtils.pathToResource("monaco-latest.osm.pbf"))
+      .addOvertureSource("overture-buildings", "buildings", "building", overture)
+      .setOutput(tempDir.resolve("output.mbtiles"))
+      .run();
+
+    assertEquals(expectedLookups, lookups.size());
   }
 }

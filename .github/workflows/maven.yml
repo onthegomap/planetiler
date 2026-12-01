@@ -121,15 +121,15 @@ jobs:
       run: make -C launcher smoke JAR="$(realpath planetiler-dist/target/*with-deps.jar)"
 
     - uses: actions/upload-artifact@v7
-      with: { path: launcher/dist/planetiler_*_linux_amd64.tar.gz, archive: false }
+      with: { path: launcher/dist/planetiler_linux_amd64.tar.gz, archive: false }
     - uses: actions/upload-artifact@v7
-      with: { path: launcher/dist/planetiler_*_linux_arm64.tar.gz, archive: false }
+      with: { path: launcher/dist/planetiler_linux_arm64.tar.gz, archive: false }
     - uses: actions/upload-artifact@v7
-      with: { path: launcher/dist/planetiler_*_darwin_amd64.tar.gz, archive: false }
+      with: { path: launcher/dist/planetiler_darwin_amd64.tar.gz, archive: false }
     - uses: actions/upload-artifact@v7
-      with: { path: launcher/dist/planetiler_*_darwin_arm64.tar.gz, archive: false }
+      with: { path: launcher/dist/planetiler_darwin_arm64.tar.gz, archive: false }
     - uses: actions/upload-artifact@v7
-      with: { path: launcher/dist/planetiler_*_windows_amd64.zip, archive: false }
+      with: { path: launcher/dist/planetiler_windows_amd64.zip, archive: false }
     - uses: actions/upload-artifact@v7
       with: { path: launcher/dist/checksums.txt, archive: false }
 
@@ -151,7 +151,7 @@ jobs:
     steps:
     - uses: actions/download-artifact@v8
       with:
-        pattern: planetiler_*_darwin_arm64.tar.gz
+        pattern: planetiler_darwin_arm64.tar.gz
         merge-multiple: true
         path: dist
     - run: ls -R dist
@@ -160,7 +160,7 @@ jobs:
       run: |
         set -euxo pipefail
         mkdir t && cd t
-        tar -xzf ../dist/planetiler_*_darwin_arm64.tar.gz
+        tar -xzf ../dist/planetiler_darwin_arm64.tar.gz
         ./planetiler --jvm-args=-version 2>&1 | grep -i openjdk
         ./planetiler --extract-jar && test -s planetiler.jar
         ./planetiler --download --area=monaco --output=monaco.mbtiles --only-layers=poi
@@ -172,7 +172,7 @@ jobs:
     steps:
     - uses: actions/download-artifact@v8
       with:
-        pattern: planetiler_*_windows_amd64.zip
+        pattern: planetiler_windows_amd64.zip
         merge-multiple: true
         path: dist
     - run: ls -R dist
@@ -182,7 +182,7 @@ jobs:
       run: |
         set -euxo pipefail
         mkdir t && cd t
-        mv ../dist/planetiler.exe ./planetiler.exe || unzip ../dist/planetiler_*_windows_amd64.zip
+        mv ../dist/planetiler.exe ./planetiler.exe || unzip ../dist/planetiler_windows_amd64.zip
         ./planetiler.exe --jvm-args=-version 2>&1 | grep -i openjdk
         ./planetiler.exe --extract-jar && test -s planetiler.jar
         ./planetiler.exe --download --area=monaco --output=monaco.mbtiles --only-layers=poi
@@ -206,11 +206,11 @@ jobs:
         cache: 'maven'
 
     - name: quickstart.sh --build
-      run: rm -rf data/output.mbtiles data/tmp && ./quickstart.sh monaco --build && ./scripts/check-monaco.sh data/output.mbtiles
+      run: rm -rf data/output.mbtiles data/tmp && ./quickstart.sh monaco --build --output=data/output.mbtiles && ./scripts/check-monaco.sh data/output.mbtiles
     # --jar and --docker test the latest main snapshot, the code this quickstart.sh comes from (a release can lag
     # behind it)
     - name: quickstart.sh --jar
-      run: rm -rf data/output.mbtiles data/tmp && ./quickstart.sh monaco --jar --version=latest-main && ./scripts/check-monaco.sh data/output.mbtiles
+      run: rm -rf data/output.mbtiles data/tmp && ./quickstart.sh monaco --jar --version=latest-main --output=data/output.mbtiles && ./scripts/check-monaco.sh data/output.mbtiles
     # run docker last since it creates temp dirs with root user
     - name: quickstart.sh --docker
-      run: rm -rf data/output.mbtiles data/tmp && ./quickstart.sh monaco --docker --version=snapshot && ./scripts/check-monaco.sh data/output.mbtiles
+      run: rm -rf data/output.mbtiles data/tmp && ./quickstart.sh monaco --docker --version=snapshot --output=data/output.mbtiles && ./scripts/check-monaco.sh data/output.mbtiles

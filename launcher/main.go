@@ -41,9 +41,11 @@ func main() {
 		check(fmt.Errorf("--aot must be auto, off or train, got %q", aot))
 	}
 
-	if extractJar {
+	// `planetiler extract-jar` or `--extract-jar` both work
+	if extractJar || (len(rest) > 0 && rest[0] == "extract-jar") {
 		check(extract(".", func(name string) bool { return name == "planetiler.jar" }))
-		fmt.Println("wrote planetiler.jar")
+		fmt.Println("wrote planetiler.jar, which only includes the native libraries for " + runtime.GOOS + "/" +
+			runtime.GOARCH + " (download release planetiler.jar for all platform support)")
 		return
 	}
 
@@ -77,8 +79,10 @@ func main() {
 	// Concurrent trainers each write their own file and rename it into place, so no JVM ever sees a partial cache.
 	trainingOutput := fmt.Sprintf("%s.tmp-%d", aotCache, os.Getpid())
 
-	// Later flags win in the JVM: JAVA_OPTS < --memory < --jvm-args
-	args := append([]string{java}, strings.Fields(os.Getenv("JAVA_OPTS"))...)
+	// Later flags win in the JVM: this default < JAVA_OPTS < --memory < --jvm-args.
+	// msgpack still uses sun.misc.Unsafe memory access, which makes Java print a deprecation warning on every run.
+	args := []string{java, "--sun-misc-unsafe-memory-access=allow"}
+	args = append(args, strings.Fields(os.Getenv("JAVA_OPTS"))...)
 	if memory != "" {
 		args = append(args, "-Xmx"+memory)
 	}

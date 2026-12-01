@@ -1,6 +1,7 @@
 package com.onthegomap.planetiler.config;
 
 import static com.onthegomap.planetiler.geo.GeoUtils.envelopeToString;
+import static com.onthegomap.planetiler.util.LogUtil.UNTIMED_LOGGER;
 
 import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.stats.Stats;
@@ -55,6 +56,7 @@ public class Arguments {
   private static final Logger LOGGER = LoggerFactory.getLogger(Arguments.class);
   private static final String COMMAND_LINE = "command line";
   private static final String CONFIG_FILE = "config file";
+  private static final String DEFAULT_FROM_CALLER = "default from caller";
   private static final Pattern SHORT_OPTION = Pattern.compile("^-[a-zA-Z]$");
   private static final Pattern OPTION_NAME = Pattern.compile("^[\\w.-]+$");
   private static final Map<String, Boolean> BOOLEANS = Map.of(
@@ -339,7 +341,7 @@ public class Arguments {
       value = lookupNormalized(normalize(prefix + alias));
       // options are often read more than once (e.g. before the archive opens and when it does), so warn once
       if (value != null && warnIfDeprecated && registry.warnedAbout.add("deprecated " + alias)) {
-        LOGGER.warn("Argument '{}' is deprecated", alias);
+        UNTIMED_LOGGER.warn("Argument '{}' is deprecated", alias);
       }
     }
     if (value == null && parsed.shortName() != null) {
@@ -452,15 +454,16 @@ public class Arguments {
       return;
     }
     Value found = lookup(key, false);
+    boolean defaultFromCaller = found != null && DEFAULT_FROM_CALLER.equals(found.source());
     var option = Option.builder()
       .name(name.replace('_', '-'))
       .shortName(parsed.shortName())
       .description(description)
       .group(group)
       .placeholder(placeholder == null ? null : Objects.requireNonNullElse(parsed.placeholder(), placeholder))
-      .defaultValue(Objects.toString(defaultValue, null))
+      .defaultValue(Objects.toString(defaultFromCaller ? found.value() : defaultValue, null))
       .value(Objects.toString(value, null))
-      .source(found == null ? "default" : found.source())
+      .source(found == null || defaultFromCaller ? "default" : found.source())
       .build();
     if (registry.byName.putIfAbsent(name, option) == null) {
       registry.order.add(name);
@@ -499,7 +502,7 @@ public class Arguments {
    */
   // TODO fail instead of warning, after the 0.11 release
   public void warnAboutUnknownOptions() {
-    unknownOptions().forEach(LOGGER::warn);
+    unknownOptions().forEach(UNTIMED_LOGGER::warn);
   }
 
   List<String> unknownOptions() {
@@ -590,6 +593,15 @@ public class Arguments {
    */
   public void printHelpOrCheckOptions(String usage) {
     printHelpIfRequested(usage);
+    warnAboutUnknownOptions();
+  }
+
+  /**
+   * Like {@link #printHelpOrCheckOptions(String)}, with {@code examples} of what may follow the command (e.g.
+   * {@code old.pmtiles new.pmtiles}) at the top of the help.
+   */
+  public void printHelpOrCheckOptions(String usage, List<String> examples) {
+    printHelpIfRequested(all -> ArgumentHelp.commandHelp(options(), usage, examples, all));
     warnAboutUnknownOptions();
   }
 
@@ -938,9 +950,29 @@ public class Arguments {
     );
   }
 
-  /** Returns a new arguments instance where the value for {@code key} defaults to {@code value}. */
+  /**
+   * Returns a view of these arguments that uses {@code value} for the option {@code key} when none of its names is set,
+   * sharing the list of options read. Help shows {@code value} as the option's default.
+   *
+   * @param key the option's name, or its name with aliases the same way it gets read, e.g. {@code output|mbtiles|-o}
+   */
   public Arguments withDefault(Object key, Object value) {
-    return orElse(Arguments.of(key.toString().replaceFirst("^-*", ""), value));
+    String keyWithoutDashes = key.toString().replaceFirst("^-*", "");
+    // A default for the main name alone would beat an alias the user set, since the main name gets looked up first.
+    if (lookup(keyWithoutDashes, false) != null) {
+      return this;
+    }
+    String name = normalize(prefix + Key.parse(keyWithoutDashes).name());
+    Value defaultValue = new Value(value.toString(), DEFAULT_FROM_CALLER);
+    var result = new Arguments(
+      k -> name.equals(k) ? defaultValue : provider.apply(k),
+      keys,
+      registry,
+      group,
+      prefix
+    );
+    result.silent = silent;
+    return result;
   }
 
   /** Builds the help text, with every option or only the regular ones. */

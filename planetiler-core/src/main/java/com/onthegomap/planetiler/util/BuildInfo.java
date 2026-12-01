@@ -1,5 +1,6 @@
 package com.onthegomap.planetiler.util;
 
+import com.onthegomap.planetiler.stats.ProcessInfo;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Properties;
@@ -41,6 +42,23 @@ public record BuildInfo(String githash, String version, Long buildTime) {
   public String versionLine() {
     String buildTimeString = buildTimeString();
     return "planetiler " + version + " (" + githash + (buildTimeString == null ? "" : ", " + buildTimeString) + ")";
+  }
+
+  /**
+   * Returns what {@code planetiler version} prints: this build's {@link #versionLine()} (or
+   * {@code planetiler (unknown version)} without build info), then {@link ProcessInfo#describeRuntime()}.
+   */
+  public static String versionDetails() {
+    return (instance == null ? "planetiler (unknown version)" : instance.versionLine()) + System.lineSeparator() +
+      ProcessInfo.describeRuntime();
+  }
+
+  /**
+   * Returns {@code Planetiler <version>}, or just {@code Planetiler} when the version is unknown, for the first line of
+   * help pages and runs.
+   */
+  public static String planetilerVersion() {
+    return instance == null || instance.version == null ? "Planetiler" : ("Planetiler " + instance.version);
   }
 
   /** Returns info inserted by maven at build-time into the {@code buildinfo.properties} file. */

@@ -24,12 +24,17 @@ public final class Terminal {
    * Windows without {@code COLUMNS}).
    */
   public static Optional<Integer> width() {
-    Console console = System.console();
-    if (console == null || !console.isTerminal()) {
+    if (!isTerminal()) {
       return Optional.empty();
     }
     // Shells don't export COLUMNS, so when it is set someone chose that width on purpose.
     return parseColumns(System.getenv("COLUMNS")).or(Terminal::stdoutWidthFromOs);
+  }
+
+  /** Returns true when planetiler runs in a terminal, false when its output goes to a file or another program. */
+  public static boolean isTerminal() {
+    Console console = System.console();
+    return console != null && console.isTerminal();
   }
 
   static Optional<Integer> parseColumns(String columns) {

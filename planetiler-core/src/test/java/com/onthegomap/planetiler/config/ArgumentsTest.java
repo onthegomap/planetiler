@@ -663,4 +663,27 @@ class ArgumentsTest {
     assertEquals(List.of("data/run=1/a.pmtiles", "b.pmtiles?compact=true"), args.positional());
     assertEquals(List.of(), args.unknownOptions());
   }
+
+  @ParameterizedTest
+  @CsvSource({
+    "'',data/new.pmtiles",
+    "--output=a.mbtiles,a.mbtiles",
+    "--old-output=b.mbtiles,b.mbtiles",
+    "-o c.mbtiles,c.mbtiles",
+  })
+  void testWithDefaultOnlyAppliesWhenNoNameIsSet(String arg, String expected) {
+    String[] args = arg.isEmpty() ? new String[0] : arg.split(" ");
+    var arguments = Arguments.fromArgs(args).withDefault("output|old_output|-o", "data/new.pmtiles");
+    assertEquals(expected, arguments.getString("output=<file>|old_output|-o", "output", "data/old.mbtiles"));
+  }
+
+  @Test
+  void testWithDefaultShownAsTheDefault() {
+    var args = Arguments.of().withDefault("output|-o", "data/new.pmtiles");
+    args.getString("output=<file>|-o", "output", "data/old.mbtiles");
+    var option = args.options().getFirst();
+    assertEquals("data/new.pmtiles", option.defaultValue());
+    assertEquals("data/new.pmtiles", option.value());
+    assertEquals("default", option.source());
+  }
 }

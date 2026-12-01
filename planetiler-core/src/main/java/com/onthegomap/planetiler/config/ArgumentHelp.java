@@ -68,14 +68,30 @@ public final class ArgumentHelp {
 
   /** Returns the line every help screen starts with: planetiler, its version and what it does. */
   public static String title() {
-    BuildInfo buildInfo = BuildInfo.get();
-    String version = buildInfo == null || buildInfo.version() == null ? "" : " " + buildInfo.version();
-    return "Planetiler" + version + ": build vector tiles from OpenStreetMap data fast";
+    return BuildInfo.planetilerVersion() + ": build vector tiles from OpenStreetMap data fast";
   }
 
   /** Returns true when the {@code planetiler} launcher started planetiler (it sets the memory limit). */
   public static boolean wasStartedByLauncher() {
     return System.getProperty("planetiler.launcher") != null;
+  }
+
+  /**
+   * Returns how to run planetiler again with a memory limit of at least {@code bytes}, rounded up to a multiple of 256
+   * MB up to 1 GB and to whole GB above: {@code --memory=3g} under the launcher, {@code java -Xmx3g -jar
+   * planetiler.jar} for a jar.
+   */
+  public static String memoryLimitExample(long bytes) {
+    long megabytes = Math.ceilDiv(Math.max(1, bytes), 1L << 20);
+    long stepMegabytes = megabytes > 1024 ? 1024 : 256;
+    long roundedMegabytes = Math.ceilDiv(megabytes, stepMegabytes) * stepMegabytes;
+    String size = roundedMegabytes % 1024 == 0 ? (roundedMegabytes / 1024) + "g" : roundedMegabytes + "m";
+    if (wasStartedByLauncher()) {
+      return "--memory=" + size;
+    }
+    String command = planetilerCommand("");
+    return command.startsWith("java ") ? command.replaceFirst("^java ", "java -Xmx" + size + " ") :
+      "the -Xmx" + size + " JVM option";
   }
 
   /**
@@ -96,14 +112,28 @@ public final class ArgumentHelp {
    * @param usage what follows the command in the usage line, e.g. {@code [options] <archive1> <archive2>}
    */
   public static String commandHelp(List<Arguments.Option> options, String usage, boolean all) {
-    String description = subcommandDescription == null ? null : subcommand + ": " + subcommandDescription;
-    return commandHelp(options, description, usage, all).render();
+    return commandHelp(options, usage, List.of(), all);
   }
 
-  static HelpPage commandHelp(List<Arguments.Option> options, String description, String usage, boolean all) {
+  /**
+   * Like {@link #commandHelp(List, String, boolean)}, with {@code examples} of what may follow the command (e.g.
+   * {@code old.pmtiles new.pmtiles}) above the usage line.
+   */
+  public static String commandHelp(List<Arguments.Option> options, String usage, List<String> examples, boolean all) {
+    String description = subcommandDescription == null ? null : subcommand + ": " + subcommandDescription;
+    return commandHelp(options, description, usage, examples, all).render();
+  }
+
+  static HelpPage commandHelp(List<Arguments.Option> options, String description, String usage,
+    List<String> examples, boolean all) {
     var page = HelpPage.create().line(title()).line();
     if (description != null) {
       page.line(description).line();
+    }
+    if (!examples.isEmpty()) {
+      page.section("Examples");
+      examples.forEach(page::planetilerCommand);
+      page.line();
     }
     return page.usage(usage)
       .append(options(options, "Options", Map.of(), group -> all));

@@ -278,8 +278,8 @@ public record PlanetilerConfig(
         4))
       .downloadMaxBandwidth(Parse.bandwidth(downloads.getString(
         "download_max_bandwidth",
-        "maximum bandwidth to consume when downloading files in units mb/s, mbps, kbps, etc.",
-        "")))
+        "maximum bandwidth to use for downloads, e.g. 10mb/s or 100mbps",
+        "none")))
       .downloadMaxRequests(downloads.getInteger(
         "download_max_requests",
         "maximum number of HTTP requests in flight at once across all downloads (at least download_threads)",
@@ -316,7 +316,7 @@ public record PlanetilerConfig(
         "tile_warning_size_mb",
         "maximum size in megabytes of a tile to emit a warning about",
         1d) * 1024 * 1024))
-      .color(logging.getBooleanObject("color", "color the output (NO_COLOR turns it off)"))
+      .color(logging.getBooleanObject("color", "color the output (default: in a terminal or on CI, unless NO_COLOR or TERM=dumb is set)"))
       .keepUnzippedSources(arguments.getBoolean(
         ArgumentGroup.SOURCES,
         "keep_unzipped",

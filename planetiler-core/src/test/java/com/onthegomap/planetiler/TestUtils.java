@@ -325,9 +325,9 @@ public class TestUtils {
   /** Only reads tiles from the Java encoder. */
   private static List<ComparableFeature> decodeMltWithJavaDecoder(byte[] bytes) {
     try {
-      return MltDecoder.decodeMlTile(bytes).layers().stream().flatMap(layer -> layer.features().stream()
-        .map(feature -> feature(scale(feature.geometry(), 256.0 / layer.tileExtent()), layer.name(),
-          widenIntegers(feature.properties()), feature.id())))
+      return MltDecoder.decodeMlTile(bytes).getLayerStream().flatMap(layer -> layer.features().stream()
+        .map(feature -> feature(scale(feature.getGeometry(), 256.0 / layer.tileExtent()), layer.name(),
+          widenIntegers(mltProperties(feature)), feature.getId())))
         .toList();
     } catch (IOException e) {
       throw new UncheckedIOException(e);
@@ -607,6 +607,13 @@ public class TestUtils {
     }
   }
 
+
+  /** Returns the properties of a feature decoded from MLT, with an entry for each null value too. */
+  public static Map<String, Object> mltProperties(org.maplibre.mlt.data.Feature feature) {
+    Map<String, Object> result = new HashMap<>();
+    feature.getProperties().forEach(property -> result.put(property.getName(), property.getValue(feature.getIndex())));
+    return result;
+  }
 
   public static ComparableFeature feature(Geometry geom, String layer, Map<String, Object> attrs, long id) {
     return new ComparableFeature(new NormGeometry(geom), layer, attrs, id);

@@ -81,7 +81,7 @@ jobs:
         path: launcher/.cache
         key: jdk-${{ hashFiles('launcher/Makefile') }}
     - name: Build launchers
-      run: make -C launcher VERSION=snapshot JAR="$(realpath build-jar/*with-deps.jar)"
+      run: make -C launcher JAR="$(realpath build-jar/*with-deps.jar)"
     - name: Test launcher (planetiler setup)
       run: make -C launcher smoke JAR="$(realpath build-jar/*with-deps.jar)"
     - name: Publish rolling release

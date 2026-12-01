@@ -137,7 +137,7 @@ class ArgumentHelpTest {
     args.withGroup(ArgumentGroup.PROCESSING).getInteger("threads", "worker threads", 4);
 
     String help =
-      ArgumentHelp.commandHelp(args.options(), "compare: compare two tile archives", "<a> <b>", false).render();
+      ArgumentHelp.commandHelp(args.options(), "compare: compare two tile archives", "<a> <b>", List.of(), false).render();
     assertTrue(help.startsWith(ArgumentHelp.title() + "\n\ncompare: compare two tile archives\n\nUsage: "), help);
     assertTrue(help.contains("""
       <a> <b>
@@ -149,8 +149,37 @@ class ArgumentHelpTest {
       """), help);
     assertFalse(help.contains("--threads"), help);
 
-    String helpAll = ArgumentHelp.commandHelp(args.options(), null, "<a> <b>", true).render();
+    String helpAll = ArgumentHelp.commandHelp(args.options(), null, "<a> <b>", List.of(), true).render();
     assertTrue(helpAll.contains("\nProcessing:\n  --threads=<n>"), helpAll);
     assertFalse(helpAll.contains("--help-all"), helpAll);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "1, 256m",
+    "268435456, 256m",
+    "314572800, 512m",
+    "734003200, 768m",
+    "1073741824, 1g",
+    "1073741825, 2g",
+    "2147483648, 2g",
+    "3221225472, 3g",
+    "45097156608, 42g",
+  })
+  void testMemoryLimitExample(long bytes, String size) {
+    String example = ArgumentHelp.memoryLimitExample(bytes);
+    assertTrue(example.contains("-Xmx" + size + " ") || example.endsWith("=" + size), example);
+  }
+
+  @Test
+  void testCommandHelpShowsExamplesAboveUsage() {
+    var args = Arguments.of();
+    args.getBoolean("strict", "fail on any diff", true);
+
+    String help = ArgumentHelp.commandHelp(args.options(), "compare: compare two tile archives", "<a> <b>",
+      List.of("old.pmtiles new.pmtiles"), false).render();
+    // the commands start with however the tests run, like java -jar planetiler.jar does in real use
+    assertTrue(help.contains("compare: compare two tile archives\n\nExamples:\n  "), help);
+    assertTrue(help.contains(" old.pmtiles new.pmtiles\n\nUsage: "), help);
   }
 }

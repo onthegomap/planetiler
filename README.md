@@ -41,7 +41,7 @@ brew install planetiler
 Build a map of Monaco:
 
 ```bash
-planetiler --download --area=monaco --output=monaco.pmtiles
+planetiler --area=monaco --output=monaco.pmtiles
 ```
 
 View it by dragging `monaco.pmtiles` onto [pmtiles.io](https://pmtiles.io/).
@@ -66,40 +66,41 @@ planetiler --help
 
 An experimental single executable that bundles `planetiler.jar` and a minimal Java runtime, so you don't need to
 install Java. Download the one for your platform from the
-[latest snapshot release](https://github.com/onthegomap/planetiler/releases/latest-main), extract it, and run it.
+[latest snapshot release](https://github.com/onthegomap/planetiler/releases/latest-main) (builds of the latest
+`main`), extract it, and run it.
 
 **macOS (Apple Silicon)**
 
 ```bash
-curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_snapshot_darwin_arm64.tar.gz | tar -xz
+curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_darwin_arm64.tar.gz | tar -xz
 ./planetiler --help
 ```
 
 **macOS (Intel)**
 
 ```bash
-curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_snapshot_darwin_amd64.tar.gz | tar -xz
+curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_darwin_amd64.tar.gz | tar -xz
 ./planetiler --help
 ```
 
 **Linux (x86-64):**
 
 ```bash
-curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_snapshot_linux_amd64.tar.gz | tar -xz
+curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_linux_amd64.tar.gz | tar -xz
 ./planetiler --help
 ```
 
 **Linux (ARM64):**
 
 ```bash
-curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_snapshot_linux_arm64.tar.gz | tar -xz
+curl -fL https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_linux_arm64.tar.gz | tar -xz
 ./planetiler --help
 ```
 
 **Windows (x86-64, PowerShell):**
 
 ```powershell
-curl.exe -fLo planetiler.zip https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_snapshot_windows_amd64.zip; Expand-Archive planetiler.zip .
+curl.exe -fLo planetiler.zip https://github.com/onthegomap/planetiler/releases/download/latest-main/planetiler_windows_amd64.zip; Expand-Archive planetiler.zip .
 .\planetiler.exe --help
 ```
 
@@ -108,7 +109,7 @@ Notes:
 - On macOS, files downloaded with `curl` run directly. Files downloaded in a browser are quarantined by Gatekeeper, so
   run `xattr -d com.apple.quarantine ./planetiler` first.
 - On Windows, SmartScreen may warn about the unsigned executable.
-- To extract the bundled `planetiler.jar` back out, run `planetiler --extract-jar`. It only includes the native
+- To extract the bundled `planetiler.jar` back out, run `planetiler extract-jar`. It only includes the native
   libraries for this platform; use the release's `planetiler.jar` for a jar that runs anywhere.
 
 Run `planetiler setup` once to build a warm-up AOT cache that makes every later run start faster. Launcher options:
@@ -157,7 +158,8 @@ The examples in this README use `planetiler` as the command. Substitute the comm
 - `-o` or `--output` tells planetiler where to write output to, and what format to write it in. For
   example `--output=australia.pmtiles` creates a pmtiles archive named `australia.pmtiles`.
   It is best to specify the full path to the file. With Docker, use `/data/australia.pmtiles`.
-- `--download` downloads input sources automatically and `--only-download` exits after downloading
+- Missing input sources get downloaded automatically, `--offline` (or `--download=false`) never downloads anything and
+  `--only-download` exits after downloading
 - `--area=monaco` downloads a `.osm.pbf` extract from [Geofabrik](https://download.geofabrik.de/)
 - `--osm-path=path/to/file.osm.pbf` points Planetiler at an existing OSM extract on disk
 - `-f` or `--force` overwrites the output file
@@ -187,17 +189,35 @@ variable.
 
 ### View tiles locally
 
-Generate a [pmtiles](https://docs.protomaps.com/pmtiles/) tile archive by adding `--output=output.pmtiles` then
-drag and drop `output.pmtiles` to [pmtiles.io](https://pmtiles.io/).
+Planetiler writes a [pmtiles](https://docs.protomaps.com/pmtiles/) tile archive to `data/output.pmtiles` by default:
+drag and drop it onto [pmtiles.io](https://pmtiles.io/).
 
-Or with the default mbtiles output format, use [tileserver-gl-light](https://github.com/maptiler/tileserver-gl):
+Or write an mbtiles archive with `--output=data/output.mbtiles` and use
+[tileserver-gl-light](https://github.com/maptiler/tileserver-gl):
 
 ```bash
 npm install -g tileserver-gl-light
-tileserver-gl-light output.mbtiles
+tileserver-gl-light data/output.mbtiles
 ```
 
 Then open http://localhost:8080 to view tiles.
+
+### Scripts and long runs
+
+- **Exit codes:** `0` when output was successfully written, `1` when the run failed (an `ERROR` line says
+  why), `130` when stopped with Ctrl-C. A stopped run deletes its temporary files and the unfinished output.
+- **Output:** everything planetiler prints goes to standard output. A successful run ends with
+  `Wrote <file> (<size>, <n> tiles)`, also with `-q` / `--quiet`, which leaves out everything else but warnings and
+  errors. Output has no color codes unless it goes to a terminal (or `CI=true` is set); `--color=false` or `NO_COLOR=1`
+  turns color off, `--color=true` forces it on.
+- **Long runs:** Monaco takes seconds, but inputs over about 1GB (large countries, continents, the planet) may take
+  minutes to hours. You can use `--loginterval=1m` to print progress less often than every 10 seconds.
+- **Checking the output:** `planetiler stats <archive>` writes the size of each layer in each tile to a
+  `.layerstats.tsv.gz` file next to it, `planetiler compare <a> <b>` compares two archives tile by tile, and
+  [`pmtiles show`](https://docs.protomaps.com/pmtiles/cli) prints the metadata and layers of a `.pmtiles` file.
+- **Custom maps in YAML:** the format is described in [planetiler-custommap](planetiler-custommap/README.md), with a
+  JSON schema for editors in [planetiler.schema.json](planetiler-custommap/planetiler.schema.json).
+  `planetiler verify <schema.yml>` runs the examples a schema lists as tests, and `--watch` re-runs them on each change.
 
 ## Generating a Map of the World
 
@@ -250,7 +270,7 @@ layers:
 To run:
 
 ```bash
-planetiler roads.yaml --download --output=roads.pmtiles
+planetiler roads.yaml --output=roads.pmtiles
 ```
 
 ### Option 2: Custom Maps Using Java Profiles
@@ -301,13 +321,13 @@ public class Roads implements Profile {
 This can be run without any compile step or build tools. With the launcher (which includes a Java runtime):
 
 ```bash
-./planetiler Roads.java --download --output=roads.pmtiles
+./planetiler Roads.java --output=roads.pmtiles
 ```
 
 Or with the jar and Java 22 or later:
 
 ```bash
-java -cp planetiler.jar Roads.java --download --output=roads.pmtiles
+java -cp planetiler.jar Roads.java --output=roads.pmtiles
 ```
 
 ## Use as a library

@@ -1,11 +1,15 @@
 package com.onthegomap.planetiler.custommap.validator;
 
 import com.fasterxml.jackson.core.JacksonException;
+import com.onthegomap.planetiler.config.ArgumentHelp;
 import com.onthegomap.planetiler.config.Arguments;
 import com.onthegomap.planetiler.custommap.ConfiguredProfile;
 import com.onthegomap.planetiler.custommap.Contexts;
 import com.onthegomap.planetiler.custommap.configschema.SchemaConfig;
+import com.onthegomap.planetiler.custommap.expression.ParseException;
+import com.onthegomap.planetiler.reader.FileFormatException;
 import com.onthegomap.planetiler.util.AnsiColors;
+import com.onthegomap.planetiler.util.Exceptions;
 import com.onthegomap.planetiler.util.YAML;
 import com.onthegomap.planetiler.validator.BaseSchemaValidator;
 import com.onthegomap.planetiler.validator.SchemaSpecification;
@@ -26,13 +30,16 @@ public class SchemaValidator extends BaseSchemaValidator {
     // `verify schema.yml` is a shortcut for `verify --schema=schema.yml`, read after --watch (in super) in case it
     // comes right after it
     List<String> positional = args.positional();
-    schemaPath = args.file("schema", "the schema to test", positional.isEmpty() ? null : Path.of(positional.getFirst()));
+    schemaPath =
+      args.file("schema", "the schema to test", positional.isEmpty() ? null : Path.of(positional.getFirst()));
   }
 
   public static void main(String[] args) {
     var arguments = Arguments.fromEnvOrArgs(args);
     var validator = new SchemaValidator(arguments, System.out);
-    arguments.printHelpOrCheckOptions("<schema.yml> [options]");
+    arguments.printHelpOrCheckOptions("<schema.yml> [options]", List.of(
+      "my-schema.yml",
+      "my-schema.yml --watch"));
     if (validator.schemaPath == null || !Files.exists(validator.schemaPath)) {
       throw new IllegalArgumentException(validator.schemaPath == null ? "missing required parameter: --schema" :
         validator.schemaPath + " does not exist");
@@ -56,6 +63,10 @@ public class SchemaValidator extends BaseSchemaValidator {
       pathsToWatch.add(schemaPath);
       var schema = SchemaConfig.load(schemaPath);
       var examples = schema.examples();
+      if (examples != null && (schema.layers() == null || schema.layers().isEmpty())) {
+        throw new IllegalArgumentException(schemaPath + " only has examples, pass the schema they test instead: " +
+          ArgumentHelp.planetilerCommand("<schema.yml>"));
+      }
       // examples can either be embedded in the yaml file, or referenced
       SchemaSpecification spec;
       if (examples instanceof String s) {
@@ -74,10 +85,18 @@ public class SchemaValidator extends BaseSchemaValidator {
       result = validate(schema, spec);
     } catch (Exception exception) {
       Throwable rootCause = ExceptionUtils.getRootCause(exception);
-      if (hasCause(exception, com.onthegomap.planetiler.custommap.expression.ParseException.class)) {
+      // FileFormatException and ParseException first: YAML syntax errors are FileFormatExceptions with a YAML cause,
+      // and Jackson wraps its mapping errors (and any ParseException) in an IllegalArgumentException.
+      if (exception instanceof FileFormatException) {
+        output.println(AnsiColors.red(exception.getMessage()));
+      } else if (Exceptions.hasCause(exception, ParseException.class)) {
         output.println(AnsiColors.red("Malformed expression:\n\n" + rootCause.toString().indent(4)));
-      } else if (hasCause(exception, YamlEngineException.class) || hasCause(exception, JacksonException.class)) {
+      } else if (Exceptions.hasCause(exception, YamlEngineException.class) || Exceptions.hasCause(exception,
+        JacksonException.class)) {
         output.println(AnsiColors.red("Malformed yaml input:\n\n" + rootCause.toString().indent(4)));
+      } else if (exception instanceof IllegalArgumentException) {
+        // expected problems with the input, where the message says what to fix
+        output.println(AnsiColors.red(exception.getMessage()));
       } else {
         output.println(AnsiColors.red(
           "Unexpected exception thrown:\n" + rootCause.toString().indent(4) + "\n" +

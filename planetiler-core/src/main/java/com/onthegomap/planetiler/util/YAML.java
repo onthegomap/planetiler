@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import org.snakeyaml.engine.v2.api.Load;
 import org.snakeyaml.engine.v2.api.LoadSettings;
+import org.snakeyaml.engine.v2.exceptions.MarkedYamlEngineException;
 
 /**
  * Utility for parsing YAML files into java objects using snakeyaml to handle aliases and anchors and jackson to map
@@ -30,11 +31,22 @@ public class YAML {
     .setMaxAliasesForCollections(Integer.MAX_VALUE).build();
   public static final ObjectMapper jackson = new ObjectMapper();
 
+  /**
+   * Reads {@code file} as {@code clazz}.
+   *
+   * @throws FileFormatException if it isn't valid YAML, with the line and column of the problem
+   */
   public static <T> T load(Path file, Class<T> clazz) {
     try (var schemaStream = Files.newInputStream(file)) {
       return load(schemaStream, clazz);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
+    } catch (MarkedYamlEngineException e) {
+      String where = e.getProblemMark()
+        .map(mark -> " line " + (mark.getLine() + 1) + ", column " + (mark.getColumn() + 1))
+        .orElse("");
+      throw new FileFormatException(
+        FileUtils.displayPath(file) + where + ": " + e.getProblem() + " (YAML syntax error)", e);
     }
   }
 

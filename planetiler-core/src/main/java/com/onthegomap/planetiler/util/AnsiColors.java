@@ -5,12 +5,24 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Utilities for styling terminal output. */
 public class AnsiColors {
-  // Support NO_COLOR env var (https://no-color.org/)
   private static final AtomicBoolean useColors =
-    new AtomicBoolean(System.getenv("NO_COLOR") == null || "\0".equals(System.getenv("NO_COLOR")));
+    new AtomicBoolean(useColorsByDefault(System.getenv(), Terminal.isTerminal()));
 
   public static void setUseColors(boolean colors) {
     useColors.set(colors);
+  }
+
+  /**
+   * Returns whether to color the output when {@code --color} isn't set: only in a terminal or on CI, and never with
+   * {@code NO_COLOR} (https://no-color.org) or {@code TERM=dumb}.
+   */
+  static boolean useColorsByDefault(Map<String, String> env, boolean terminal) {
+    String noColor = env.get("NO_COLOR");
+    if ((noColor != null && !noColor.isEmpty()) || "dumb".equalsIgnoreCase(env.get("TERM"))) {
+      return false;
+    }
+    // CI services show color codes in their logs even though the output isn't a terminal there.
+    return terminal || "true".equalsIgnoreCase(env.get("CI"));
   }
 
   private AnsiColors() {}
@@ -53,6 +65,10 @@ public class AnsiColors {
 
   public static String blue(String string) {
     return color(FG_BLUE, string);
+  }
+
+  public static String bold(String string) {
+    return color(BOLD, string);
   }
 
   public static String redBackground(String string) {
