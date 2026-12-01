@@ -73,18 +73,20 @@ jobs:
             ref: "refs/tags/v${{ github.event.inputs.version }}",
             sha: context.sha
           })
-    - run: mv planetiler-dist/target/*with-deps.jar planetiler.jar
-    - run: sha256sum planetiler.jar > planetiler.jar.sha256
-    - run: md5sum planetiler.jar > planetiler.jar.md5
+    - name: Checksums
+      working-directory: launcher/dist
+      run: |
+        mv ../../planetiler-dist/target/*with-deps.jar planetiler.jar
+        sha256sum planetiler* > checksums.txt
+        sha256sum planetiler.jar > planetiler.jar.sha256
+        md5sum planetiler.jar > planetiler.jar.md5
     - name: Create Release
       uses: softprops/action-gh-release@v3
       with:
         fail_on_unmatched_files: true
         tag_name: v${{ github.event.inputs.version }}
         draft: true
-        files: |
-          planetiler.jar*
-          launcher/dist/*
+        files: launcher/dist/*
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     - run: ./scripts/push-release.sh ${{ github.event.inputs.version }}
