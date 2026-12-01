@@ -16,7 +16,6 @@ var testMachine = machine{
 	javaHome: "/java",
 	javaID:   "jvm-1",
 	name:     "planetiler",
-	tempDir:  "/tmp",
 	pid:      7,
 }
 
@@ -65,17 +64,29 @@ func TestEverythingAfterDoubleDashGoesToPlanetiler(t *testing.T) {
 }
 
 func TestVerbose(t *testing.T) {
-	for _, arg := range []string{"--verbose", "-v", "--verbose=yes", "--Verbose=TRUE"} {
-		cmd := parse(t, testMachine, arg)
+	for _, args := range [][]string{
+		{"--verbose"},
+		{"-v"},
+		{"-V"},
+		{"-v=true"},
+		{"--verbose=yes"},
+		{"--Verbose=TRUE"},
+		{"--verbose", "on"},
+		{"--verbose", "x.pmtiles"},
+	} {
+		cmd := parse(t, testMachine, args...)
 		if !cmd.verbose {
-			t.Errorf("%s should make the launcher verbose", arg)
+			t.Errorf("%q should make the launcher verbose", args)
 		}
-		// planetiler gets it too
-		assertJava(t, cmd, "/java/bin/java", "--sun-misc-unsafe-memory-access=allow", "-Dplanetiler.launcher=planetiler",
-			"-showversion", "-jar", "/home/planetiler.jar", arg)
+		// planetiler gets them too
+		want := []string{"/java/bin/java", "--sun-misc-unsafe-memory-access=allow", "-Dplanetiler.launcher=planetiler",
+			"-showversion", "-jar", "/home/planetiler.jar"}
+		assertJava(t, cmd, append(want, args...)...)
 	}
-	if parse(t, testMachine, "--verbose=false").verbose {
-		t.Error("--verbose=false made the launcher verbose")
+	for _, args := range [][]string{{"--verbose=false"}, {"--verbose", "false"}, {"-v=no"}, {"--verbose=maybe"}} {
+		if parse(t, testMachine, args...).verbose {
+			t.Errorf("%q made the launcher verbose", args)
+		}
 	}
 }
 
@@ -110,12 +121,11 @@ func TestSetup(t *testing.T) {
 		"--water_polygons_path=/home/training/water_polygons.parquet",
 		"--lake_centerlines_path=/home/training/lake_centerline.parquet",
 		"--natural_earth_path=/home/training/natural_earth_shapefiles.zip",
-		"--output=/tmp/planetiler-setup-7/monaco.pmtiles",
-		"--tmpdir=/tmp/planetiler-setup-7/tmp")
+		"--output=monaco.pmtiles",
+		"--tmpdir=tmp")
 	if !cmd.setup {
 		t.Error("not setup")
 	}
-	assertEqual(t, "workDir", cmd.workDir, "/tmp/planetiler-setup-7")
 	assertEqual(t, "trainingOutput", cmd.trainingOutput, "/cache/jvm-1.aot.tmp-7")
 	assertEqual(t, "aotCache", cmd.aotCache, "/cache/jvm-1.aot")
 }

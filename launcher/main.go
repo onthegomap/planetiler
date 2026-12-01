@@ -8,7 +8,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"syscall"
 )
@@ -46,10 +45,13 @@ func main() {
 	}
 	java := exec.Command(cmd.java[0], cmd.java[1:]...)
 	var setupLog bytes.Buffer
+	workDir := ""
 	if cmd.setup {
-		check(os.MkdirAll(cmd.workDir, 0o755))
+		// A new private directory, so the run's files don't end up next to the user's or in another run's directory
+		workDir, err = os.MkdirTemp("", "planetiler-setup-")
+		check(err)
 		// The training run's own logs only matter when it fails.
-		java.Dir, java.Stdout, java.Stderr = cmd.workDir, &setupLog, &setupLog
+		java.Dir, java.Stdout, java.Stderr = workDir, &setupLog, &setupLog
 	} else {
 		java.Stdin, java.Stdout, java.Stderr = os.Stdin, os.Stdout, os.Stderr
 	}
@@ -61,7 +63,7 @@ func main() {
 		code = 1
 	}
 	if cmd.setup {
-		os.RemoveAll(cmd.workDir)
+		os.RemoveAll(workDir)
 		if code != 0 {
 			os.Stderr.Write(setupLog.Bytes())
 		}
@@ -79,7 +81,6 @@ type machine struct {
 	javaOpts  string // JAVA_OPTS
 	classpath string // PLANETILER_CLASSPATH, for .java profiles
 	name      string // the launcher's file name, for planetiler's help
-	tempDir   string
 	pid       int
 }
 
@@ -93,7 +94,6 @@ func thisMachine(home, cache string) machine {
 		javaOpts:  os.Getenv("JAVA_OPTS"),
 		classpath: os.Getenv("PLANETILER_CLASSPATH"),
 		name:      filepath.Base(os.Args[0]),
-		tempDir:   os.TempDir(),
 		pid:       os.Getpid(),
 	}
 }
@@ -103,10 +103,9 @@ type command struct {
 	extractJar bool     // write planetiler.jar to the working directory instead of running anything
 	java       []string // the java command line, starting with the java executable
 	verbose    bool     // also print the java command line
-	// `planetiler setup` runs quietly in an empty workDir, shows its output only if it fails, and fails if it didn't
-	// save a warm-up AOT cache.
-	setup   bool
-	workDir string
+	// `planetiler setup` runs quietly in a new empty working directory, shows its output only if it fails, and fails if
+	// it didn't save a warm-up AOT cache.
+	setup bool
 	// aotCache is where this run's warm-up AOT cache is (or will be), for the Java build javaID. When the run trains
 	// one, the JVM writes it to trainingOutput and the launcher moves it to aotCache if the run succeeds.
 	aotCache       string
@@ -146,9 +145,8 @@ func parseArgs(cmdline []string, m machine) (command, error) {
 		case "aot":
 			aot = value
 		default:
-			// planetiler reads --verbose, -v and their true values the same way
-			if name == "verbose" || cmdline[i] == "-v" {
-				cmd.verbose = !hasValue || slices.Contains([]string{"true", "yes", "on", "1"}, strings.ToLower(value))
+			if name == "verbose" || (name == "v" && !strings.HasPrefix(cmdline[i], "--")) {
+				cmd.verbose = verbose(value, hasValue, cmdline[i+1:])
 			}
 			rest = append(rest, cmdline[i])
 		}
@@ -206,16 +204,15 @@ func parseArgs(cmdline []string, m machine) (command, error) {
 	// access, so later runs start faster. Rerunning it trains a new one.
 	if len(rest) > 0 && rest[0] == "setup" {
 		cmd.setup = true
-		// An empty working directory, so files the run writes relative to it don't end up next to the user's files
-		cmd.workDir = filepath.Join(m.tempDir, fmt.Sprintf("planetiler-setup-%d", m.pid))
 		data := filepath.Join(m.home, "training")
 		rest = []string{
 			"--osm_path=" + filepath.Join(data, "monaco-latest.osm.pbf"),
 			"--water_polygons_path=" + filepath.Join(data, "water_polygons.parquet"),
 			"--lake_centerlines_path=" + filepath.Join(data, "lake_centerline.parquet"),
 			"--natural_earth_path=" + filepath.Join(data, "natural_earth_shapefiles.zip"),
-			"--output=" + filepath.Join(cmd.workDir, "monaco.pmtiles"),
-			"--tmpdir=" + filepath.Join(cmd.workDir, "tmp"),
+			// relative to the run's new working directory
+			"--output=monaco.pmtiles",
+			"--tmpdir=tmp",
 		}
 		aot = "train"
 	}
@@ -231,6 +228,24 @@ func parseArgs(cmdline []string, m machine) (command, error) {
 	}
 	cmd.java = append(append(args, launch...), rest...)
 	return cmd, nil
+}
+
+// verbose returns whether planetiler reads --verbose / -v with this value as on, so the launcher prints its java command
+// exactly when planetiler logs verbosely: --verbose=<true|yes|on|1>, or no value, unless the next word is a true / false
+// value (`--verbose false`).
+func verbose(value string, hasValue bool, next []string) bool {
+	if !hasValue && len(next) > 0 {
+		if on, isBoolean := booleans[strings.ToLower(next[0])]; isBoolean {
+			return on
+		}
+	}
+	return !hasValue || booleans[strings.ToLower(value)]
+}
+
+// booleans are the true / false values planetiler accepts.
+var booleans = map[string]bool{
+	"true": true, "yes": true, "on": true, "1": true,
+	"false": false, "no": false, "off": false, "0": false,
 }
 
 // saveAotCache keeps a trained warm-up AOT cache only if the training run succeeded, since the JVM writes one even
