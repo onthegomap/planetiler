@@ -116,6 +116,8 @@ jobs:
         path: launcher/.cache
         key: jdk-${{ hashFiles('launcher/Makefile') }}
 
+    - name: Test launcher (go test)
+      run: make -C launcher test
     - run: make -C launcher JAR="$(realpath planetiler-dist/target/*with-deps.jar)"
     - name: Test launcher (planetiler setup)
       run: make -C launcher smoke JAR="$(realpath planetiler-dist/target/*with-deps.jar)"

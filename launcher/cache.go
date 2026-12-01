@@ -78,7 +78,7 @@ func ensureInstalled(cache string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp) // no-op after a successful rename
-	if err := extract(tmp, nil); err != nil {
+	if err := extract(tmp); err != nil {
 		return err
 	}
 	os.RemoveAll(cache) // broken/partial install, if any
@@ -159,8 +159,8 @@ func modifiedWithin(path string, age time.Duration) bool {
 	return err == nil && time.Since(info.ModTime()) < age
 }
 
-// extract unpacks the payload into dst; if keep != nil, only files it accepts.
-func extract(dst string, keep func(name string) bool) error {
+// extract unpacks the payload into dst.
+func extract(dst string) error {
 	gz, err := gzip.NewReader(bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -184,9 +184,6 @@ func extract(dst string, keep func(name string) bool) error {
 		}
 		if !filepath.IsLocal(name) {
 			return fmt.Errorf("unsafe path in payload: %q", h.Name)
-		}
-		if keep != nil && !keep(h.Name) {
-			continue
 		}
 		target := filepath.Join(dst, name)
 

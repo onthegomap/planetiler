@@ -4,6 +4,7 @@
 #   make smoke   run `planetiler setup` on it (trains the warm-up AOT cache on the bundled Monaco data)
 #   make unbundled  for the Homebrew formula: build/unbundled/ with the launcher, planetiler.jar and the training data,
 #                   and no Java runtime (runs on JAVA_HOME). Only needs go and the jar.
+#   make test    unit tests (only needs go: they run the unbundled build, so no JDK or payload)
 #   make clean | distclean (also drops the JDK cache)
 # Needs: curl tar unzip zip go, plus planetiler.jar (or JAR=path/to/it)
 # Doesn't build on Intel Macs: jlink must match the JDK 27 jmods, and Temurin has no JDK 27 for them.
@@ -63,12 +64,15 @@ ARCHIVES := $(foreach p,$(PLATFORMS),dist/planetiler_$(p).$(if $(filter windows_
 # Keep the payload_* files between runs instead of deleting them as intermediates.
 .SECONDARY:
 .DELETE_ON_ERROR:
-.PHONY: all host smoke unbundled clean distclean
+.PHONY: all host smoke unbundled test clean distclean
 
 all: $(ARCHIVES) dist/checksums.txt
 host: build/$(HOST)/planetiler
 smoke: host
 	PLANETILER_CACHE_DIR=build/cache build/$(HOST)/planetiler setup
+
+test:
+	go test -tags unbundled .
 
 unbundled: $(JAR) $(TRAINING)
 	rm -rf build/unbundled && mkdir -p build/unbundled/training
