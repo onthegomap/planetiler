@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -16,48 +17,12 @@ import (
 // payload_<goos>_<goarch>.go file, or unbundled.go for builds without one.
 
 func main() {
-	var memory string
-	var jvmArgs, rest []string
-	extractJar, verbose := false, false
-	aot := "auto"
-
-	// Launcher options are intercepted anywhere and never reach planetiler, except --verbose, which both use. They are
-	// matched like planetiler matches its options, so no spelling of one reaches planetiler as an unknown option.
-	cmdline := os.Args[1:]
-	for i := 0; i < len(cmdline); i++ {
-		if cmdline[i] == "--" {
-			rest = append(rest, cmdline[i:]...)
-			break
-		}
-		name, value, hasValue := optionName(cmdline[i])
-		takesValue := name == "memory" || name == "jvm_args" || name == "aot"
-		if takesValue && !hasValue {
-			if i+1 == len(cmdline) {
-				check(fmt.Errorf("%s needs a value", cmdline[i]))
-			}
-			i++
-			value = cmdline[i]
-		}
-		switch name {
-		case "extract_jar":
-			extractJar = true
-		case "memory":
-			memory = unquote(value)
-		case "jvm_args":
-			jvmArgs = append(jvmArgs, strings.Fields(unquote(value))...)
-		case "aot":
-			aot = value
-		default:
-			verbose = verbose || cmdline[i] == "--verbose" || cmdline[i] == "--verbose=true"
-			rest = append(rest, cmdline[i])
-		}
-	}
-	if aot != "auto" && aot != "off" && aot != "train" {
-		check(fmt.Errorf("--aot must be auto, off or train, got %q", aot))
-	}
+	opts, rest, err := parseArgs(os.Args[1:])
+	check(err)
+	aot := opts.aot
 
 	// `planetiler extract-jar` or `--extract-jar` both work
-	if extractJar || (len(rest) > 0 && rest[0] == "extract-jar") {
+	if opts.extractJar || (len(rest) > 0 && rest[0] == "extract-jar") {
 		if payload == nil {
 			// Unbundled builds install the release jar as is, with the native libraries for every platform.
 			check(copyFile(filepath.Join(must(executableDir()), "planetiler.jar"), "planetiler.jar"))
@@ -103,14 +68,14 @@ func main() {
 	// msgpack still uses sun.misc.Unsafe memory access, which makes Java print a deprecation warning on every run.
 	args := []string{java, "--sun-misc-unsafe-memory-access=allow"}
 	args = append(args, strings.Fields(os.Getenv("JAVA_OPTS"))...)
-	if memory != "" {
-		args = append(args, "-Xmx"+memory)
+	if opts.memory != "" {
+		args = append(args, "-Xmx"+opts.memory)
 	}
-	args = append(args, jvmArgs...)
+	args = append(args, opts.jvmArgs...)
 	// Tells planetiler it runs under the launcher, and the name to show in help (`planetiler ...` instead of
 	// `java -jar ...`).
 	args = append(args, "-Dplanetiler.launcher="+filepath.Base(os.Args[0]))
-	if verbose {
+	if opts.verbose {
 		args = append(args, "-showversion")
 	}
 
@@ -149,7 +114,7 @@ func main() {
 	args = append(args, launch...)
 	args = append(args, rest...)
 
-	if verbose {
+	if opts.verbose {
 		fmt.Fprintln(os.Stderr, strings.Join(args, " "))
 	}
 	cmd := exec.Command(args[0], args[1:]...)
@@ -174,6 +139,57 @@ func main() {
 	}
 	unlock()
 	os.Exit(code)
+}
+
+// launcherOptions are the options the launcher handles itself.
+type launcherOptions struct {
+	memory     string
+	jvmArgs    []string
+	aot        string
+	extractJar bool
+	verbose    bool
+}
+
+// parseArgs splits the command line into the launcher's options and the arguments to pass to planetiler. Launcher
+// options are intercepted anywhere and never reach planetiler, except --verbose, which both use. They are matched like
+// planetiler matches its options, so no spelling of one reaches planetiler as an unknown option.
+func parseArgs(cmdline []string) (opts launcherOptions, rest []string, err error) {
+	opts.aot = "auto"
+	for i := 0; i < len(cmdline); i++ {
+		if cmdline[i] == "--" {
+			rest = append(rest, cmdline[i:]...)
+			break
+		}
+		name, value, hasValue := optionName(cmdline[i])
+		takesValue := name == "memory" || name == "jvm_args" || name == "aot"
+		if takesValue && !hasValue {
+			if i+1 == len(cmdline) {
+				return opts, nil, fmt.Errorf("%s needs a value", cmdline[i])
+			}
+			i++
+			value = cmdline[i]
+		}
+		switch name {
+		case "extract_jar":
+			opts.extractJar = true
+		case "memory":
+			opts.memory = unquote(value)
+		case "jvm_args":
+			opts.jvmArgs = append(opts.jvmArgs, strings.Fields(unquote(value))...)
+		case "aot":
+			opts.aot = value
+		default:
+			// planetiler reads --verbose, -v and their true values the same way
+			if name == "verbose" || cmdline[i] == "-v" {
+				opts.verbose = !hasValue || slices.Contains([]string{"true", "yes", "on", "1"}, strings.ToLower(value))
+			}
+			rest = append(rest, cmdline[i])
+		}
+	}
+	if opts.aot != "auto" && opts.aot != "off" && opts.aot != "train" {
+		return opts, nil, fmt.Errorf("--aot must be auto, off or train, got %q", opts.aot)
+	}
+	return opts, rest, nil
 }
 
 // saveAotCache keeps a trained warm-up AOT cache only if the training run succeeded, since the JVM writes one even
