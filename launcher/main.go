@@ -17,122 +17,51 @@ import (
 // payload_<goos>_<goarch>.go file, or unbundled.go for builds without one.
 
 func main() {
-	opts, rest, err := parseArgs(os.Args[1:])
+	home, cache := install()
+	cmd, err := parseArgs(os.Args[1:], thisMachine(home, cache))
 	check(err)
-	aot := opts.aot
 
-	// `planetiler extract-jar` or `--extract-jar` both work
-	if opts.extractJar || (len(rest) > 0 && rest[0] == "extract-jar") {
+	if cmd.extractJar {
+		check(copyFile(filepath.Join(home, "planetiler.jar"), "planetiler.jar"))
 		if payload == nil {
 			// Unbundled builds install the release jar as is, with the native libraries for every platform.
-			check(copyFile(filepath.Join(must(executableDir()), "planetiler.jar"), "planetiler.jar"))
 			fmt.Println("wrote planetiler.jar")
-			return
+		} else {
+			fmt.Println("wrote planetiler.jar, which only includes the native libraries for " + runtime.GOOS + "/" +
+				runtime.GOARCH + " (download release planetiler.jar for all platform support)")
 		}
-		check(extract(".", func(name string) bool { return name == "planetiler.jar" }))
-		fmt.Println("wrote planetiler.jar, which only includes the native libraries for " + runtime.GOOS + "/" +
-			runtime.GOARCH + " (download release planetiler.jar for all platform support)")
 		return
 	}
 
-	home, cache := install()
-	javaHome := findJava(home)
-	java := filepath.Join(javaHome, "bin", "java")
-	if runtime.GOOS == "windows" {
-		java += ".exe"
-	}
 	sweepOldInstalls(cache)
 	unlock := lock(cache)
-	jar := filepath.Join(home, "planetiler.jar")
-	launch := []string{"-jar", jar}
-	// The JVM only uses a warm-up AOT cache with the Java build that trained it, so each Java gets its own. After a Java
-	// upgrade, runs go without one (and planetiler suggests `planetiler setup`) instead of warning about a stale one.
-	javaID := javaBuildID(javaHome)
-	aotCache := filepath.Join(cache, javaID+".aot")
-	if len(rest) > 0 && strings.HasSuffix(rest[0], ".java") {
-		// Java source mode: compile and run the profile with planetiler on the classpath.
-		cp := jar
-		if extra := os.Getenv("PLANETILER_CLASSPATH"); extra != "" {
-			cp += string(os.PathListSeparator) + extra
-		}
-		// The jar manifest's Enable-Native-Access only applies to -jar.
-		launch = []string{"--enable-native-access=ALL-UNNAMED", "-cp", cp}
-		// The JVM rejects a cache trained with -jar in source mode, so these runs share their own. It holds the JDK,
-		// compiler and planetiler classes but not the profile's, so training on one profile speeds up all of them.
-		aotCache = filepath.Join(cache, javaID+"-java.aot")
+	if cmd.setup && payload != nil {
+		fmt.Fprintln(os.Stderr, "planetiler is unpacked in", cache)
 	}
-	// Concurrent trainers each write their own file and rename it into place, so no JVM ever sees a partial cache.
-	trainingOutput := fmt.Sprintf("%s.tmp-%d", aotCache, os.Getpid())
-
-	// Later flags win in the JVM: this default < JAVA_OPTS < --memory < --jvm-args.
-	// msgpack still uses sun.misc.Unsafe memory access, which makes Java print a deprecation warning on every run.
-	args := []string{java, "--sun-misc-unsafe-memory-access=allow"}
-	args = append(args, strings.Fields(os.Getenv("JAVA_OPTS"))...)
-	if opts.memory != "" {
-		args = append(args, "-Xmx"+opts.memory)
-	}
-	args = append(args, opts.jvmArgs...)
-	// Tells planetiler it runs under the launcher, and the name to show in help (`planetiler ...` instead of
-	// `java -jar ...`).
-	args = append(args, "-Dplanetiler.launcher="+filepath.Base(os.Args[0]))
-	if opts.verbose {
-		args = append(args, "-showversion")
-	}
-
-	// `planetiler setup` trains the warm-up AOT cache on the Monaco test data bundled in the launcher, with no network
-	// access, so later runs start faster. Rerunning it trains a new one.
-	setup := len(rest) > 0 && rest[0] == "setup"
-	workDir := ""
-	if setup {
-		if payload != nil {
-			fmt.Fprintln(os.Stderr, "planetiler is unpacked in", cache)
-		}
-		// An empty working directory, so files the run writes relative to it don't end up next to the user's files
-		var err error
-		workDir, err = os.MkdirTemp("", "planetiler-setup-")
-		check(err)
-		data := filepath.Join(home, "training")
-		rest = []string{
-			"--osm_path=" + filepath.Join(data, "monaco-latest.osm.pbf"),
-			"--water_polygons_path=" + filepath.Join(data, "water_polygons.parquet"),
-			"--lake_centerlines_path=" + filepath.Join(data, "lake_centerline.parquet"),
-			"--natural_earth_path=" + filepath.Join(data, "natural_earth_shapefiles.zip"),
-			"--output=" + filepath.Join(workDir, "monaco.pmtiles"),
-			"--tmpdir=" + filepath.Join(workDir, "tmp"),
-		}
-		aot = "train"
-	}
-
-	switch {
-	case aot == "train":
+	if cmd.trainingOutput != "" {
 		fmt.Fprintln(os.Stderr, "Training the warm-up AOT cache...")
-		// Hides the JVM's dozens of warnings about classes it leaves out of the cache (e.g. log4j's optional features).
-		args = append(args, "-Xlog:aot=error", "-XX:AOTCacheOutput="+trainingOutput)
-	case aot == "auto" && exists(aotCache):
-		args = append(args, "-XX:AOTCache="+aotCache)
 	}
-	args = append(args, launch...)
-	args = append(args, rest...)
-
-	if opts.verbose {
-		fmt.Fprintln(os.Stderr, strings.Join(args, " "))
+	if cmd.verbose {
+		fmt.Fprintln(os.Stderr, strings.Join(cmd.java, " "))
 	}
-	cmd := exec.Command(args[0], args[1:]...)
+	java := exec.Command(cmd.java[0], cmd.java[1:]...)
 	var setupLog bytes.Buffer
-	if setup {
+	if cmd.setup {
+		check(os.MkdirAll(cmd.workDir, 0o755))
 		// The training run's own logs only matter when it fails.
-		cmd.Dir, cmd.Stdout, cmd.Stderr = workDir, &setupLog, &setupLog
+		java.Dir, java.Stdout, java.Stderr = cmd.workDir, &setupLog, &setupLog
 	} else {
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		java.Stdin, java.Stdout, java.Stderr = os.Stdin, os.Stdout, os.Stderr
 	}
-	code := run(cmd)
+	code := run(java)
 
 	// Saving the cache is all `setup` is for, so it fails without one. A real run with --aot=train keeps its own result.
-	if aot == "train" && !saveAotCache(code, trainingOutput, aotCache, javaID) && setup && code == 0 {
+	if cmd.trainingOutput != "" && !saveAotCache(code, cmd.trainingOutput, cmd.aotCache, cmd.javaID) && cmd.setup &&
+		code == 0 {
 		code = 1
 	}
-	if setup {
-		os.RemoveAll(workDir)
+	if cmd.setup {
+		os.RemoveAll(cmd.workDir)
 		if code != 0 {
 			os.Stderr.Write(setupLog.Bytes())
 		}
@@ -141,20 +70,58 @@ func main() {
 	os.Exit(code)
 }
 
-// launcherOptions are the options the launcher handles itself.
-type launcherOptions struct {
-	memory     string
-	jvmArgs    []string
-	aot        string
-	extractJar bool
-	verbose    bool
+// machine is what the launcher found on this computer, which together with the command line decides what it runs.
+type machine struct {
+	home      string // planetiler.jar, training/ and maybe runtime/
+	cache     string // warm-up AOT caches
+	javaHome  string // empty if there's no Java to run
+	javaID    string
+	javaOpts  string // JAVA_OPTS
+	classpath string // PLANETILER_CLASSPATH, for .java profiles
+	name      string // the launcher's file name, for planetiler's help
+	tempDir   string
+	pid       int
 }
 
-// parseArgs splits the command line into the launcher's options and the arguments to pass to planetiler. Launcher
-// options are intercepted anywhere and never reach planetiler, except --verbose, which both use. They are matched like
-// planetiler matches its options, so no spelling of one reaches planetiler as an unknown option.
-func parseArgs(cmdline []string) (opts launcherOptions, rest []string, err error) {
-	opts.aot = "auto"
+func thisMachine(home, cache string) machine {
+	javaHome := findJava(home)
+	return machine{
+		home:      home,
+		cache:     cache,
+		javaHome:  javaHome,
+		javaID:    javaBuildID(javaHome),
+		javaOpts:  os.Getenv("JAVA_OPTS"),
+		classpath: os.Getenv("PLANETILER_CLASSPATH"),
+		name:      filepath.Base(os.Args[0]),
+		tempDir:   os.TempDir(),
+		pid:       os.Getpid(),
+	}
+}
+
+// command is what the launcher runs.
+type command struct {
+	extractJar bool     // write planetiler.jar to the working directory instead of running anything
+	java       []string // the java command line, starting with the java executable
+	verbose    bool     // also print the java command line
+	// `planetiler setup` runs quietly in an empty workDir, shows its output only if it fails, and fails if it didn't
+	// save a warm-up AOT cache.
+	setup   bool
+	workDir string
+	// aotCache is where this run's warm-up AOT cache is (or will be), for the Java build javaID. When the run trains
+	// one, the JVM writes it to trainingOutput and the launcher moves it to aotCache if the run succeeds.
+	aotCache       string
+	javaID         string
+	trainingOutput string
+}
+
+// parseArgs returns what the launcher runs for a command line on a machine. Launcher options are intercepted anywhere
+// and never reach planetiler, except --verbose, which both use. They are matched like planetiler matches its options,
+// so no spelling of one reaches planetiler as an unknown option.
+func parseArgs(cmdline []string, m machine) (command, error) {
+	var cmd command
+	var memory string
+	var jvmArgs, rest []string
+	aot := "auto"
 	for i := 0; i < len(cmdline); i++ {
 		if cmdline[i] == "--" {
 			rest = append(rest, cmdline[i:]...)
@@ -164,32 +131,106 @@ func parseArgs(cmdline []string) (opts launcherOptions, rest []string, err error
 		takesValue := name == "memory" || name == "jvm_args" || name == "aot"
 		if takesValue && !hasValue {
 			if i+1 == len(cmdline) {
-				return opts, nil, fmt.Errorf("%s needs a value", cmdline[i])
+				return cmd, fmt.Errorf("%s needs a value", cmdline[i])
 			}
 			i++
 			value = cmdline[i]
 		}
 		switch name {
 		case "extract_jar":
-			opts.extractJar = true
+			cmd.extractJar = true
 		case "memory":
-			opts.memory = unquote(value)
+			memory = unquote(value)
 		case "jvm_args":
-			opts.jvmArgs = append(opts.jvmArgs, strings.Fields(unquote(value))...)
+			jvmArgs = append(jvmArgs, strings.Fields(unquote(value))...)
 		case "aot":
-			opts.aot = value
+			aot = value
 		default:
 			// planetiler reads --verbose, -v and their true values the same way
 			if name == "verbose" || cmdline[i] == "-v" {
-				opts.verbose = !hasValue || slices.Contains([]string{"true", "yes", "on", "1"}, strings.ToLower(value))
+				cmd.verbose = !hasValue || slices.Contains([]string{"true", "yes", "on", "1"}, strings.ToLower(value))
 			}
 			rest = append(rest, cmdline[i])
 		}
 	}
-	if opts.aot != "auto" && opts.aot != "off" && opts.aot != "train" {
-		return opts, nil, fmt.Errorf("--aot must be auto, off or train, got %q", opts.aot)
+	if aot != "auto" && aot != "off" && aot != "train" {
+		return cmd, fmt.Errorf("--aot must be auto, off or train, got %q", aot)
 	}
-	return opts, rest, nil
+	// `planetiler extract-jar` or `--extract-jar` both work
+	if cmd.extractJar || (len(rest) > 0 && rest[0] == "extract-jar") {
+		return command{extractJar: true}, nil
+	}
+	if m.javaHome == "" {
+		return cmd, fmt.Errorf("planetiler needs Java 25 or later: set JAVA_HOME or PLANETILER_JAVA_HOME")
+	}
+
+	java := filepath.Join(m.javaHome, "bin", "java")
+	if runtime.GOOS == "windows" {
+		java += ".exe"
+	}
+	jar := filepath.Join(m.home, "planetiler.jar")
+	launch := []string{"-jar", jar}
+	// The JVM only uses a warm-up AOT cache with the Java build that trained it, so each Java gets its own. After a Java
+	// upgrade, runs go without one (and planetiler suggests `planetiler setup`) instead of warning about a stale one.
+	cmd.javaID = m.javaID
+	cmd.aotCache = filepath.Join(m.cache, m.javaID+".aot")
+	if len(rest) > 0 && strings.HasSuffix(rest[0], ".java") {
+		// Java source mode: compile and run the profile with planetiler on the classpath.
+		cp := jar
+		if m.classpath != "" {
+			cp += string(os.PathListSeparator) + m.classpath
+		}
+		// The jar manifest's Enable-Native-Access only applies to -jar.
+		launch = []string{"--enable-native-access=ALL-UNNAMED", "-cp", cp}
+		// The JVM rejects a cache trained with -jar in source mode, so these runs share their own. It holds the JDK,
+		// compiler and planetiler classes but not the profile's, so training on one profile speeds up all of them.
+		cmd.aotCache = filepath.Join(m.cache, m.javaID+"-java.aot")
+	}
+
+	// Later flags win in the JVM: this default < JAVA_OPTS < --memory < --jvm-args.
+	// msgpack still uses sun.misc.Unsafe memory access, which makes Java print a deprecation warning on every run.
+	args := []string{java, "--sun-misc-unsafe-memory-access=allow"}
+	args = append(args, strings.Fields(m.javaOpts)...)
+	if memory != "" {
+		args = append(args, "-Xmx"+memory)
+	}
+	args = append(args, jvmArgs...)
+	// Tells planetiler it runs under the launcher, and the name to show in help (`planetiler ...` instead of
+	// `java -jar ...`).
+	args = append(args, "-Dplanetiler.launcher="+m.name)
+	if cmd.verbose {
+		args = append(args, "-showversion")
+	}
+
+	// `planetiler setup` trains the warm-up AOT cache on the Monaco test data bundled in the launcher, with no network
+	// access, so later runs start faster. Rerunning it trains a new one.
+	if len(rest) > 0 && rest[0] == "setup" {
+		cmd.setup = true
+		// An empty working directory, so files the run writes relative to it don't end up next to the user's files
+		cmd.workDir = filepath.Join(m.tempDir, fmt.Sprintf("planetiler-setup-%d", m.pid))
+		data := filepath.Join(m.home, "training")
+		rest = []string{
+			"--osm_path=" + filepath.Join(data, "monaco-latest.osm.pbf"),
+			"--water_polygons_path=" + filepath.Join(data, "water_polygons.parquet"),
+			"--lake_centerlines_path=" + filepath.Join(data, "lake_centerline.parquet"),
+			"--natural_earth_path=" + filepath.Join(data, "natural_earth_shapefiles.zip"),
+			"--output=" + filepath.Join(cmd.workDir, "monaco.pmtiles"),
+			"--tmpdir=" + filepath.Join(cmd.workDir, "tmp"),
+		}
+		aot = "train"
+	}
+
+	switch {
+	case aot == "train":
+		// Concurrent trainers each write their own file and rename it into place, so no JVM ever sees a partial cache.
+		cmd.trainingOutput = fmt.Sprintf("%s.tmp-%d", cmd.aotCache, m.pid)
+		// Hides the JVM's dozens of warnings about classes it leaves out of the cache (e.g. log4j's optional features).
+		args = append(args, "-Xlog:aot=error", "-XX:AOTCacheOutput="+cmd.trainingOutput)
+	case aot == "auto" && exists(cmd.aotCache):
+		args = append(args, "-XX:AOTCache="+cmd.aotCache)
+	}
+	cmd.java = append(append(args, launch...), rest...)
+	return cmd, nil
 }
 
 // saveAotCache keeps a trained warm-up AOT cache only if the training run succeeded, since the JVM writes one even
@@ -218,8 +259,8 @@ func saveAotCache(exitCode int, trainingOutput, aotCache, javaID string) bool {
 }
 
 // findJava returns the home directory of the Java to run: PLANETILER_JAVA_HOME, else the bundled runtime, else (in
-// unbundled builds) JAVA_HOME, which the Homebrew formula sets to its openjdk. The bundled runtime wins over JAVA_HOME
-// because JAVA_HOME often points at an older Java.
+// unbundled builds) JAVA_HOME, which the Homebrew formula sets to its openjdk, or "" if none is set. The bundled runtime
+// wins over JAVA_HOME because JAVA_HOME often points at an older Java.
 func findJava(home string) string {
 	if dir := os.Getenv("PLANETILER_JAVA_HOME"); dir != "" {
 		return dir
@@ -227,11 +268,7 @@ func findJava(home string) string {
 	if bundled := filepath.Join(home, "runtime"); exists(bundled) {
 		return bundled
 	}
-	dir := os.Getenv("JAVA_HOME")
-	if dir == "" {
-		check(fmt.Errorf("planetiler needs Java 25 or later: set JAVA_HOME or PLANETILER_JAVA_HOME"))
-	}
-	return dir
+	return os.Getenv("JAVA_HOME")
 }
 
 // javaBuildID identifies the Java build in javaHome by its release file, which names the exact version and vendor.

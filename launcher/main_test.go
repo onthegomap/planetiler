@@ -3,77 +3,164 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
 
-func TestParseArgs(t *testing.T) {
-	tests := []struct {
-		name     string
-		cmdline  []string
-		wantOpts launcherOptions
-		wantRest []string
-	}{
-		{"no args", nil, launcherOptions{aot: "auto"}, nil},
-		{"planetiler args pass through", []string{"--area=monaco", "setup", "x.pmtiles"},
-			launcherOptions{aot: "auto"}, []string{"--area=monaco", "setup", "x.pmtiles"}},
-		{"memory with =", []string{"--memory=4g", "--area=monaco"},
-			launcherOptions{memory: "4g", aot: "auto"}, []string{"--area=monaco"}},
-		{"memory as next word", []string{"--memory", "4g", "--area=monaco"},
-			launcherOptions{memory: "4g", aot: "auto"}, []string{"--area=monaco"}},
-		{"memory quoted", []string{`--memory="2g"`}, launcherOptions{memory: "2g", aot: "auto"}, nil},
-		{"memory without dashes", []string{"memory=4g"}, launcherOptions{memory: "4g", aot: "auto"}, nil},
-		{"option names match like planetiler's", []string{"--MEMORY=1g", "-jvm_args=-Da=b", "--extract_jar"},
-			launcherOptions{memory: "1g", jvmArgs: []string{"-Da=b"}, aot: "auto", extractJar: true}, nil},
-		{"jvm args split and accumulate", []string{"--jvm-args=-Xss1m -Dx=y", "--jvm-args", "'-Da=b'"},
-			launcherOptions{jvmArgs: []string{"-Xss1m", "-Dx=y", "-Da=b"}, aot: "auto"}, nil},
-		{"aot", []string{"--aot=off"}, launcherOptions{aot: "off"}, nil},
-		{"aot as next word", []string{"--aot", "train", "x"}, launcherOptions{aot: "train"}, []string{"x"}},
-		{"extract-jar", []string{"--extract-jar"}, launcherOptions{aot: "auto", extractJar: true}, nil},
-		{"verbose reaches planetiler too", []string{"--verbose", "--area=monaco"},
-			launcherOptions{aot: "auto", verbose: true}, []string{"--verbose", "--area=monaco"}},
-		{"verbose=true", []string{"--verbose=true"}, launcherOptions{aot: "auto", verbose: true}, []string{"--verbose=true"}},
-		{"verbose=yes", []string{"--verbose=yes"}, launcherOptions{aot: "auto", verbose: true}, []string{"--verbose=yes"}},
-		{"-v", []string{"-v"}, launcherOptions{aot: "auto", verbose: true}, []string{"-v"}},
-		{"verbose=false", []string{"--verbose=false"}, launcherOptions{aot: "auto"}, []string{"--verbose=false"}},
-		{"everything after -- goes to planetiler", []string{"--area=x", "--", "--memory=4g"},
-			launcherOptions{aot: "auto"}, []string{"--area=x", "--", "--memory=4g"}},
-		{"words that only look like options", []string{"memory", "data/memory=1/a.pmtiles"},
-			launcherOptions{aot: "auto"}, []string{"memory", "data/memory=1/a.pmtiles"}},
+// testMachine has short paths, so the expected command lines below read like real ones.
+var testMachine = machine{
+	home:     "/home",
+	cache:    "/cache",
+	javaHome: "/java",
+	javaID:   "jvm-1",
+	name:     "planetiler",
+	tempDir:  "/tmp",
+	pid:      7,
+}
+
+func TestRunPlanetiler(t *testing.T) {
+	cmd := parse(t, testMachine, "--area=monaco", "x.pmtiles")
+	assertJava(t, cmd, "/java/bin/java", "--sun-misc-unsafe-memory-access=allow", "-Dplanetiler.launcher=planetiler",
+		"-jar", "/home/planetiler.jar", "--area=monaco", "x.pmtiles")
+	if cmd.setup || cmd.verbose || cmd.extractJar || cmd.trainingOutput != "" {
+		t.Errorf("unexpected command %+v", cmd)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			opts, rest, err := parseArgs(tt.cmdline)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(opts, tt.wantOpts) {
-				t.Errorf("opts = %+v, want %+v", opts, tt.wantOpts)
-			}
-			if !reflect.DeepEqual(rest, tt.wantRest) {
-				t.Errorf("rest = %q, want %q", rest, tt.wantRest)
-			}
-		})
+}
+
+func TestJvmOptions(t *testing.T) {
+	m := testMachine
+	m.javaOpts = " -Xss1m  -Dfrom=env "
+	cmd := parse(t, m, "--jvm-args=-Da=b -Dc=d", "--area=monaco", "--memory", "4g", "--jvm_args", "'-De=f'")
+	// later JVM flags win: JAVA_OPTS < --memory < --jvm-args
+	assertJava(t, cmd, "/java/bin/java", "--sun-misc-unsafe-memory-access=allow", "-Xss1m", "-Dfrom=env", "-Xmx4g",
+		"-Da=b", "-Dc=d", "-De=f", "-Dplanetiler.launcher=planetiler", "-jar", "/home/planetiler.jar", "--area=monaco")
+}
+
+func TestOptionSpellings(t *testing.T) {
+	for _, cmdline := range [][]string{
+		{"--memory=4g"},
+		{"--memory", "4g"},
+		{"--MEMORY=4g"},
+		{"-memory=4g"},
+		{"memory=4g"},
+		{`--memory="4g"`},
+	} {
+		assertJava(t, parse(t, testMachine, cmdline...), "/java/bin/java", "--sun-misc-unsafe-memory-access=allow",
+			"-Xmx4g", "-Dplanetiler.launcher=planetiler", "-jar", "/home/planetiler.jar")
+	}
+}
+
+func TestWordsThatOnlyLookLikeOptions(t *testing.T) {
+	assertJava(t, parse(t, testMachine, "memory", "data/memory=1/a.pmtiles"), "/java/bin/java",
+		"--sun-misc-unsafe-memory-access=allow", "-Dplanetiler.launcher=planetiler", "-jar", "/home/planetiler.jar",
+		"memory", "data/memory=1/a.pmtiles")
+}
+
+func TestEverythingAfterDoubleDashGoesToPlanetiler(t *testing.T) {
+	assertJava(t, parse(t, testMachine, "--area=x", "--", "--memory=4g", "--aot=train"), "/java/bin/java",
+		"--sun-misc-unsafe-memory-access=allow", "-Dplanetiler.launcher=planetiler", "-jar", "/home/planetiler.jar",
+		"--area=x", "--", "--memory=4g", "--aot=train")
+}
+
+func TestVerbose(t *testing.T) {
+	for _, arg := range []string{"--verbose", "-v", "--verbose=yes", "--Verbose=TRUE"} {
+		cmd := parse(t, testMachine, arg)
+		if !cmd.verbose {
+			t.Errorf("%s should make the launcher verbose", arg)
+		}
+		// planetiler gets it too
+		assertJava(t, cmd, "/java/bin/java", "--sun-misc-unsafe-memory-access=allow", "-Dplanetiler.launcher=planetiler",
+			"-showversion", "-jar", "/home/planetiler.jar", arg)
+	}
+	if parse(t, testMachine, "--verbose=false").verbose {
+		t.Error("--verbose=false made the launcher verbose")
+	}
+}
+
+func TestUseWarmUpCache(t *testing.T) {
+	m := testMachine
+	m.cache = t.TempDir()
+	aotCache := writeTestFile(t, m.cache, "jvm-1.aot", "")
+
+	assertJava(t, parse(t, m, "--area=monaco"), "/java/bin/java", "--sun-misc-unsafe-memory-access=allow",
+		"-Dplanetiler.launcher=planetiler", "-XX:AOTCache="+aotCache, "-jar", "/home/planetiler.jar", "--area=monaco")
+	assertJava(t, parse(t, m, "--aot=off", "--area=monaco"), "/java/bin/java", "--sun-misc-unsafe-memory-access=allow",
+		"-Dplanetiler.launcher=planetiler", "-jar", "/home/planetiler.jar", "--area=monaco")
+}
+
+func TestTrainWarmUpCache(t *testing.T) {
+	cmd := parse(t, testMachine, "--aot", "train", "--area=monaco")
+	assertJava(t, cmd, "/java/bin/java", "--sun-misc-unsafe-memory-access=allow", "-Dplanetiler.launcher=planetiler",
+		"-Xlog:aot=error", "-XX:AOTCacheOutput=/cache/jvm-1.aot.tmp-7", "-jar", "/home/planetiler.jar", "--area=monaco")
+	assertEqual(t, "trainingOutput", cmd.trainingOutput, "/cache/jvm-1.aot.tmp-7")
+	assertEqual(t, "aotCache", cmd.aotCache, "/cache/jvm-1.aot")
+	assertEqual(t, "javaID", cmd.javaID, "jvm-1")
+	if cmd.setup {
+		t.Error("--aot=train is not setup")
+	}
+}
+
+func TestSetup(t *testing.T) {
+	cmd := parse(t, testMachine, "setup")
+	assertJava(t, cmd, "/java/bin/java", "--sun-misc-unsafe-memory-access=allow", "-Dplanetiler.launcher=planetiler",
+		"-Xlog:aot=error", "-XX:AOTCacheOutput=/cache/jvm-1.aot.tmp-7", "-jar", "/home/planetiler.jar",
+		"--osm_path=/home/training/monaco-latest.osm.pbf",
+		"--water_polygons_path=/home/training/water_polygons.parquet",
+		"--lake_centerlines_path=/home/training/lake_centerline.parquet",
+		"--natural_earth_path=/home/training/natural_earth_shapefiles.zip",
+		"--output=/tmp/planetiler-setup-7/monaco.pmtiles",
+		"--tmpdir=/tmp/planetiler-setup-7/tmp")
+	if !cmd.setup {
+		t.Error("not setup")
+	}
+	assertEqual(t, "workDir", cmd.workDir, "/tmp/planetiler-setup-7")
+	assertEqual(t, "trainingOutput", cmd.trainingOutput, "/cache/jvm-1.aot.tmp-7")
+	assertEqual(t, "aotCache", cmd.aotCache, "/cache/jvm-1.aot")
+}
+
+func TestJavaProfile(t *testing.T) {
+	m := testMachine
+	m.classpath = "/libs/a.jar"
+	cmd := parse(t, m, "Profile.java", "--area=monaco")
+	// the jar manifest's native access only applies to -jar
+	assertJava(t, cmd, "/java/bin/java", "--sun-misc-unsafe-memory-access=allow", "-Dplanetiler.launcher=planetiler",
+		"--enable-native-access=ALL-UNNAMED", "-cp", "/home/planetiler.jar:/libs/a.jar", "Profile.java", "--area=monaco")
+	assertEqual(t, "aotCache", cmd.aotCache, "/cache/jvm-1-java.aot")
+}
+
+func TestExtractJar(t *testing.T) {
+	noJava := testMachine
+	noJava.javaHome = ""
+	for _, cmdline := range [][]string{{"extract-jar"}, {"--extract-jar"}, {"--extract_jar", "--area=x"}} {
+		if cmd := parse(t, noJava, cmdline...); !cmd.extractJar || cmd.java != nil {
+			t.Errorf("%q: got %+v, want only extractJar", cmdline, cmd)
+		}
 	}
 }
 
 func TestParseArgsErrors(t *testing.T) {
-	for _, cmdline := range [][]string{
-		{"--memory"},
-		{"--area=monaco", "--jvm-args"},
-		{"--aot"},
-		{"--aot=sometimes"},
-		{"--aot", "sometimes"},
+	noJava := testMachine
+	noJava.javaHome = ""
+	for _, tt := range []struct {
+		m       machine
+		cmdline []string
+	}{
+		{testMachine, []string{"--memory"}},
+		{testMachine, []string{"--area=monaco", "--jvm-args"}},
+		{testMachine, []string{"--aot"}},
+		{testMachine, []string{"--aot=sometimes"}},
+		{noJava, []string{"--area=monaco"}},
 	} {
-		if _, _, err := parseArgs(cmdline); err == nil {
-			t.Errorf("parseArgs(%q) should fail", cmdline)
+		if _, err := parseArgs(tt.cmdline, tt.m); err == nil {
+			t.Errorf("parseArgs(%q) should fail", tt.cmdline)
 		}
 	}
 }
 
 func TestOptionName(t *testing.T) {
-	tests := []struct {
+	for _, tt := range []struct {
 		arg, name, value string
 		hasValue         bool
 	}{
@@ -85,8 +172,7 @@ func TestOptionName(t *testing.T) {
 		{"memory=4g", "memory", "4g", true},
 		{"memory", "", "", false},
 		{"setup", "", "", false},
-	}
-	for _, tt := range tests {
+	} {
 		name, value, hasValue := optionName(tt.arg)
 		if name != tt.name || value != tt.value || hasValue != tt.hasValue {
 			t.Errorf("optionName(%q) = %q, %q, %v, want %q, %q, %v",
@@ -95,7 +181,33 @@ func TestOptionName(t *testing.T) {
 	}
 }
 
-func TestSaveAotCacheAfterFailedRun(t *testing.T) {
+func parse(t *testing.T, m machine, cmdline ...string) command {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the expected command lines use Unix paths")
+	}
+	cmd, err := parseArgs(cmdline, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cmd
+}
+
+func assertJava(t *testing.T, cmd command, want ...string) {
+	t.Helper()
+	if !slices.Equal(cmd.java, want) {
+		t.Errorf("java command line\n got: %s\nwant: %s", strings.Join(cmd.java, " "), strings.Join(want, " "))
+	}
+}
+
+func assertEqual(t *testing.T, what, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Errorf("%s = %q, want %q", what, got, want)
+	}
+}
+
+func TestDontSaveAotCacheAfterFailedRun(t *testing.T) {
 	dir := t.TempDir()
 	trainingOutput := writeTestFile(t, dir, "jvm-a.aot.tmp-1", "partial")
 	previous := writeTestFile(t, dir, "jvm-a.aot", "previous")

@@ -62,7 +62,7 @@ func TestExtract(t *testing.T) {
 	})
 	dst := t.TempDir()
 
-	if err := extract(dst, nil); err != nil {
+	if err := extract(dst); err != nil {
 		t.Fatal(err)
 	}
 	jar := filepath.Join(dst, "planetiler.jar")
@@ -81,22 +81,6 @@ func TestExtract(t *testing.T) {
 	}
 }
 
-func TestExtractOnlyKeptFiles(t *testing.T) {
-	setTestPayload(t, []tarEntry{
-		{name: "runtime/bin/java", body: "java"},
-		{name: "planetiler.jar", body: "jar"},
-		{name: "training/monaco.osm.pbf", body: "pbf"},
-	})
-	dst := t.TempDir()
-
-	if err := extract(dst, func(name string) bool { return name == "planetiler.jar" }); err != nil {
-		t.Fatal(err)
-	}
-	assertContent(t, filepath.Join(dst, "planetiler.jar"), "jar")
-	assertMissing(t, filepath.Join(dst, "runtime"))
-	assertMissing(t, filepath.Join(dst, "training"))
-}
-
 func TestExtractRejectsBadEntries(t *testing.T) {
 	for name, entry := range map[string]tarEntry{
 		"parent dir":    {name: "../escaped", body: "x"},
@@ -108,7 +92,7 @@ func TestExtractRejectsBadEntries(t *testing.T) {
 			setTestPayload(t, []tarEntry{entry})
 			dst := filepath.Join(t.TempDir(), "dst")
 
-			if err := extract(dst, nil); err == nil {
+			if err := extract(dst); err == nil {
 				t.Error("extract should fail")
 			}
 			assertMissing(t, filepath.Join(filepath.Dir(dst), "escaped"))
