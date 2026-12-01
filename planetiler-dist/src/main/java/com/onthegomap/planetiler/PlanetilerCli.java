@@ -136,7 +136,7 @@ public class PlanetilerCli {
         exitWithFailure(e, args);
       } else {
         System.err.print("Exception in thread \"" + thread.getName() + "\" ");
-        e.printStackTrace();
+        e.printStackTrace(System.err);
       }
     });
     try {
