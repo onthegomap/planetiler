@@ -2,7 +2,7 @@ package com.onthegomap.planetiler.util;
 
 import java.util.Collection;
 
-/** Finds similarity between strings using Levenshtein distance. */
+/** Finds similar strings by edit distance. */
 public final class EditDistance {
 
   private EditDistance() {}
@@ -26,8 +26,13 @@ public final class EditDistance {
     return best;
   }
 
-  /** Returns the Levenshtein distance between {@code a} and {@code b}: insertions, deletions and substitutions. */
+  /**
+   * Returns the edit distance between {@code a} and {@code b}: insertions, deletions, substitutions and swaps of two
+   * adjacent characters each count as one edit (optimal string alignment distance).
+   */
   public static int editDistance(String a, String b) {
+    // Swapped letters are a common typo ("memroy" for "memory") that plain Levenshtein counts as 2 edits.
+    int[] beforePrevious = new int[b.length() + 1];
     int[] previous = new int[b.length() + 1];
     int[] current = new int[b.length() + 1];
     for (int j = 0; j <= b.length(); j++) {
@@ -38,8 +43,12 @@ public final class EditDistance {
       for (int j = 1; j <= b.length(); j++) {
         int substitution = previous[j - 1] + (a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1);
         current[j] = Math.min(substitution, Math.min(previous[j], current[j - 1]) + 1);
+        if (i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)) {
+          current[j] = Math.min(current[j], beforePrevious[j - 2] + 1);
+        }
       }
-      int[] swap = previous;
+      int[] swap = beforePrevious;
+      beforePrevious = previous;
       previous = current;
       current = swap;
     }

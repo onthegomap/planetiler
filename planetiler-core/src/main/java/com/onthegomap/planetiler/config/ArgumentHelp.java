@@ -19,6 +19,13 @@ public final class ArgumentHelp {
   private static final String DEFAULT_SOURCE = "default";
   // The options the overview calls common go first in core's sections, whatever order they were read in.
   private static final List<String> LISTED_FIRST = List.of("area", "osm-path", "bounds", "output", "force");
+  // Written to match launcher/main.go. --memory goes in Processing, the other launcher flags in their own Launcher
+  // section after it.
+  private static final List<Arguments.Option> LAUNCHER_OPTIONS = List.of(
+    helpOnly(ArgumentGroup.PROCESSING, "memory", "<size>", "memory limit for planetiler, e.g. 4g", null),
+    helpOnly(ArgumentGroup.LAUNCHER, "aot", "<auto|off|train>", "startup warm-up cache", "auto"),
+    helpOnly(ArgumentGroup.LAUNCHER, "jvm-args", "\"<args>\"", "extra Java options", null)
+  );
   private static volatile String subcommand = null;
   private static volatile String subcommandDescription = null;
 
@@ -217,15 +224,17 @@ public final class ArgumentHelp {
     return index >= 0 ? index : group.advanced() ? ArgumentGroup.CORE_ORDER.size() : -1;
   }
 
-  // Written to match launcher/main.go. --memory / -Xmx go in Processing, the other launcher flags in their own
-  // Launcher section after it.
+  /**
+   * Returns the names of the options the launcher handles itself (they never reach planetiler) when
+   * {@code startedByLauncher}, so that a typo in one still gets a "did you mean" suggestion, and none otherwise.
+   */
+  static List<String> launcherOptionNames(boolean startedByLauncher) {
+    return startedByLauncher ? LAUNCHER_OPTIONS.stream().map(Arguments.Option::name).toList() : List.of();
+  }
+
   private static List<Arguments.Option> launcherOptions() {
     if (wasStartedByLauncher()) {
-      return List.of(
-        helpOnly(ArgumentGroup.PROCESSING, "memory", "<size>", "memory limit for planetiler, e.g. 4g", null),
-        helpOnly(ArgumentGroup.LAUNCHER, "aot", "<auto|off|train>", "startup warm-up cache", "auto"),
-        helpOnly(ArgumentGroup.LAUNCHER, "jvm-args", "\"<args>\"", "extra Java options", null)
-      );
+      return LAUNCHER_OPTIONS;
     }
     String example = planetilerCommand("");
     String description = example.startsWith("java ") ?

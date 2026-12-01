@@ -21,20 +21,35 @@ func main() {
 	extractJar, verbose := false, false
 	aot := "auto"
 
-	// Launcher flags are intercepted anywhere and never reach planetiler, except --verbose, which both use.
-	for _, a := range os.Args[1:] {
-		switch {
-		case a == "--extract-jar":
+	// Launcher options are intercepted anywhere and never reach planetiler, except --verbose, which both use. They are
+	// matched like planetiler matches its options, so no spelling of one reaches planetiler as an unknown option.
+	cmdline := os.Args[1:]
+	for i := 0; i < len(cmdline); i++ {
+		if cmdline[i] == "--" {
+			rest = append(rest, cmdline[i:]...)
+			break
+		}
+		name, value, hasValue := optionName(cmdline[i])
+		takesValue := name == "memory" || name == "jvm_args" || name == "aot"
+		if takesValue && !hasValue {
+			if i+1 == len(cmdline) {
+				check(fmt.Errorf("%s needs a value", cmdline[i]))
+			}
+			i++
+			value = cmdline[i]
+		}
+		switch name {
+		case "extract_jar":
 			extractJar = true
-		case strings.HasPrefix(a, "--memory="):
-			memory = unquote(strings.TrimPrefix(a, "--memory="))
-		case strings.HasPrefix(a, "--jvm-args="):
-			jvmArgs = append(jvmArgs, strings.Fields(unquote(strings.TrimPrefix(a, "--jvm-args=")))...)
-		case strings.HasPrefix(a, "--aot="):
-			aot = strings.TrimPrefix(a, "--aot=")
+		case "memory":
+			memory = unquote(value)
+		case "jvm_args":
+			jvmArgs = append(jvmArgs, strings.Fields(unquote(value))...)
+		case "aot":
+			aot = value
 		default:
-			verbose = verbose || a == "--verbose" || a == "--verbose=true"
-			rest = append(rest, a)
+			verbose = verbose || cmdline[i] == "--verbose" || cmdline[i] == "--verbose=true"
+			rest = append(rest, cmdline[i])
 		}
 	}
 	if aot != "auto" && aot != "off" && aot != "train" {
@@ -235,6 +250,18 @@ func run(cmd *exec.Cmd) int {
 		return 128 + int(status.Signal())
 	}
 	return cmd.ProcessState.ExitCode()
+}
+
+// optionName returns the option an argument sets, normalized like planetiler's option names ("--JVM-Args=x" and
+// "-jvm_args=x" are both "jvm_args"), and its value when written with '='. Words without leading dashes only count as
+// options with a value ("memory=4g"), like in planetiler.
+func optionName(arg string) (name, value string, hasValue bool) {
+	key, value, hasValue := strings.Cut(strings.TrimSpace(arg), "=")
+	if !hasValue && !strings.HasPrefix(key, "-") {
+		return "", "", false
+	}
+	name = strings.NewReplacer("-", "_", ".", "_").Replace(strings.TrimLeft(key, "-"))
+	return strings.ToLower(name), value, hasValue
 }
 
 func unquote(s string) string { return strings.Trim(s, "\"'") }
