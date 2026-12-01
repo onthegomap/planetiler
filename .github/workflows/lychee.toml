@@ -4,7 +4,7 @@
 # github.com sometimes answers CI runners with 429 / 503, so retry with backoff instead of failing the build.
 max_retries = 5
 retry_wait_time = 5
-accept = ["200..=299", "429"]
+accept = ["200..=299", "429", "503"]
 
 exclude_loopback = true
 # The m.do.co referral link answers 400 when lychee follows its redirect, though the page loads in a browser.

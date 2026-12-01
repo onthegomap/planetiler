@@ -17,6 +17,7 @@ import com.onthegomap.planetiler.mbtiles.Verify;
 import com.onthegomap.planetiler.util.BuildInfo;
 import com.onthegomap.planetiler.util.CompareArchives;
 import com.onthegomap.planetiler.util.EditDistance;
+import com.onthegomap.planetiler.util.Exceptions;
 import com.onthegomap.planetiler.util.FailureReport;
 import com.onthegomap.planetiler.util.TileSizeStats;
 import com.onthegomap.planetiler.util.TopOsmTiles;
@@ -129,14 +130,32 @@ public class PlanetilerCli {
 
   @SuppressWarnings("java:S1181")
   public static void main(String[] args) {
+    // A thread that OOM's could leave the main thread hanging, so exit fast in that case
+    Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {
+      if (Exceptions.hasCause(e, OutOfMemoryError.class)) {
+        exitWithFailure(e, args);
+      } else {
+        System.err.print("Exception in thread \"" + thread.getName() + "\" ");
+        e.printStackTrace(System.err);
+      }
+    });
     try {
       run(args);
     } catch (Throwable e) {
+      exitWithFailure(e, args);
+    }
+  }
+
+  private static void exitWithFailure(Throwable failure, String[] args) {
+    try {
+      FailureReport.log(failure, verbose(args));
+    } finally {
+      // also when logging fails, e.g. after running out of memory
       try {
-        FailureReport.log(e, verbose(args));
-      } finally {
-        // also when logging fails, e.g. after running out of memory
         System.exit(1);
+      } finally {
+        // System.exit starts the shutdown hooks, which can fail without memory left
+        Runtime.getRuntime().halt(1);
       }
     }
   }
