@@ -17,8 +17,7 @@ jobs:
           # don't need to check planetiler-openmaptiles
           submodules: false
       - name: Run link check
-        uses: gaurav-nelson/github-action-markdown-link-check@1.0.13
+        uses: lycheeverse/lychee-action@v2.9.0
         with:
-          use-quiet-mode: 'no'
-          use-verbose-mode: 'yes'
-          config-file: '.github/workflows/docs_mlc_config.json'
+          # The action passes GITHUB_TOKEN, which lychee uses to check github.com links through the API when GitHub throttles.
+          args: --config .github/workflows/lychee.toml --verbose --no-progress './**/*.md'
