@@ -497,8 +497,8 @@ public class Arguments {
 
   /**
    * Logs a warning for each option set on the command line or in a config file that nothing has read (with the closest
-   * option that was read, when it looks like a typo), and for positional arguments when nothing reads them. Each one is
-   * only warned about once.
+   * option that was read or that the launcher handles, when it looks like a typo), and for positional arguments when
+   * nothing reads them. Each one is only warned about once.
    */
   // TODO fail instead of warning, after the 0.11 release
   public void warnAboutUnknownOptions() {
@@ -506,11 +506,20 @@ public class Arguments {
   }
 
   List<String> unknownOptions() {
+    return unknownOptions(ArgumentHelp.wasStartedByLauncher());
+  }
+
+  List<String> unknownOptions(boolean startedByLauncher) {
     List<String> result = new ArrayList<>();
-    List<String> known = registry.lookedUp.stream().filter(key -> !key.startsWith("_")).sorted().toList();
+    List<String> known = Stream.concat(
+      registry.lookedUp.stream().filter(key -> !key.startsWith("_")),
+      ArgumentHelp.launcherOptionNames(startedByLauncher).stream().map(Arguments::normalize)
+    ).sorted().toList();
     for (String normalized : registry.setByUser.stream().sorted().toList()) {
       if (!registry.lookedUp.contains(normalized) && registry.warnedAbout.add(normalized)) {
-        String closest = EditDistance.closest(normalized, known);
+        // A launcher option set where the launcher doesn't look (a config file, an environment variable) gets here
+        // under its own name, which isn't a typo.
+        String closest = EditDistance.closest(normalized, known.stream().filter(key -> !key.equals(normalized)).toList());
         result.add("unknown option " + displayName(normalized) +
           (closest == null ? "" : " (did you mean " + displayName(closest) + "?)"));
       }

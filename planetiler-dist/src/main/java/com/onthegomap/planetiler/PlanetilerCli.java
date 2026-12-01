@@ -22,6 +22,7 @@ import com.onthegomap.planetiler.util.FailureReport;
 import com.onthegomap.planetiler.util.TileSizeStats;
 import com.onthegomap.planetiler.util.TopOsmTiles;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -48,6 +49,11 @@ public class PlanetilerCli {
     "PLANETILER_JAVA_HOME",
     "PLANETILER_CLASSPATH",
     "PLANETILER_CACHE_DIR");
+
+  // Commands the launcher handles itself (launcher/main.go), so they never reach planetiler.
+  private static final List<Map.Entry<String, String>> LAUNCHER_COMMANDS = List.of(
+    Map.entry("setup", "train the warm-up cache once so later runs are faster"),
+    Map.entry("extract-jar", "extract the bundled planetiler.jar to the current directory"));
 
   private static final Task OPENMAPTILES =
     profile("openmaptiles", "OpenMapTiles schema (default)", PlanetilerCli::openMapTiles, "generate-openmaptiles");
@@ -128,6 +134,15 @@ public class PlanetilerCli {
     return result;
   }
 
+  // The launcher's commands only reach planetiler with a typo in them, so they only count for suggestions.
+  private static List<String> commandNames() {
+    List<String> result = new ArrayList<>(tasksByName().keySet());
+    if (ArgumentHelp.wasStartedByLauncher()) {
+      LAUNCHER_COMMANDS.forEach(command -> result.add(command.getKey()));
+    }
+    return result;
+  }
+
   @SuppressWarnings("java:S1181")
   public static void main(String[] args) {
     // A thread that OOM's could leave the main thread hanging, so exit fast in that case
@@ -189,7 +204,7 @@ public class PlanetilerCli {
       String name = first.toLowerCase(Locale.ROOT);
       Task found = tasksByName().get(name);
       if (found == null) {
-        String closest = EditDistance.closest(name, tasksByName().keySet());
+        String closest = EditDistance.closest(name, commandNames());
         throw new IllegalArgumentException("unknown profile or command: " + first +
           (closest == null ? "" : " (did you mean " + closest + "?)") + ", see " +
           ArgumentHelp.planetilerCommand("--help"));
@@ -253,10 +268,7 @@ public class PlanetilerCli {
       .section("Other commands");
     listedTasks(false).forEach(task -> page.row(task.usage(), task.description()));
     if (ArgumentHelp.wasStartedByLauncher()) {
-      // The launcher handles these itself (launcher/main.go).
-      page
-        .row("setup", "train the warm-up cache once so later runs are faster")
-        .row("extract-jar", "extract the bundled planetiler.jar to the current directory");
+      LAUNCHER_COMMANDS.forEach(command -> page.row(command.getKey(), command.getValue()));
     }
     return page
       .line()

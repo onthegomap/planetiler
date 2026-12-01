@@ -686,4 +686,27 @@ class ArgumentsTest {
     assertEquals("data/new.pmtiles", option.value());
     assertEquals("default", option.source());
   }
+
+  @Test
+  void testUnknownOptionsSuggestLauncherOptionsUnderLauncher() {
+    var args = Arguments.fromArgs("--memroy=4g", "--jvm-arg=-Xss4m", "--aott=off");
+    args.getInteger("maxzoom", "", 14);
+    assertEquals(List.of(
+      "unknown option --aott (did you mean --aot?)",
+      "unknown option --jvm-arg (did you mean --jvm-args?)",
+      "unknown option --memroy (did you mean --memory?)"
+    ), args.unknownOptions(true));
+  }
+
+  @Test
+  void testUnknownOptionsDoNotSuggestLauncherOptionsWithoutLauncher() {
+    var args = Arguments.fromArgs("--memroy=4g");
+    assertEquals(List.of("unknown option --memroy"), args.unknownOptions(false));
+  }
+
+  @Test
+  void testLauncherOptionSetOutsideTheCommandLineIsNotSuggestedForItself() {
+    var args = Arguments.fromArgs("--memory=4g");
+    assertEquals(List.of("unknown option --memory"), args.unknownOptions(true));
+  }
 }

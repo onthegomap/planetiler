@@ -18,6 +18,9 @@ class EditDistanceTest {
     "abc, ab, 1",
     "maxzom, maxzoom, 1",
     "kitten, sitting, 3",
+    "memroy, memory, 1",
+    "ab, ba, 1",
+    "ca, abc, 3",
   })
   void testEditDistance(String a, String b, int expected) {
     assertEquals(expected, EditDistance.editDistance(a, b));
@@ -30,6 +33,7 @@ class EditDistanceTest {
     assertEquals("maxzoom", EditDistance.closest("maxzom", candidates));
     assertEquals("shortbread", EditDistance.closest("shortbred", candidates));
     assertEquals("openmaptiles", EditDistance.closest("openmaptile", candidates));
+    assertEquals("output", EditDistance.closest("ouptut", candidates));
     assertNull(EditDistance.closest("area", candidates));
     assertNull(EditDistance.closest("xyz", candidates));
   }
