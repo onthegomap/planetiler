@@ -13,7 +13,7 @@ import (
 )
 
 // `payload` (gzipped tar) and `payloadID` come from the generated
-// payload_<goos>_<goarch>.go file.
+// payload_<goos>_<goarch>.go file, or unbundled.go for builds without one.
 
 func main() {
 	var memory string
@@ -43,27 +43,32 @@ func main() {
 
 	// `planetiler extract-jar` or `--extract-jar` both work
 	if extractJar || (len(rest) > 0 && rest[0] == "extract-jar") {
+		if payload == nil {
+			// Unbundled builds install the release jar as is, with the native libraries for every platform.
+			check(copyFile(filepath.Join(must(executableDir()), "planetiler.jar"), "planetiler.jar"))
+			fmt.Println("wrote planetiler.jar")
+			return
+		}
 		check(extract(".", func(name string) bool { return name == "planetiler.jar" }))
 		fmt.Println("wrote planetiler.jar, which only includes the native libraries for " + runtime.GOOS + "/" +
 			runtime.GOARCH + " (download release planetiler.jar for all platform support)")
 		return
 	}
 
-	cache := cacheDir()
-	java := filepath.Join(cache, "runtime", "bin", "java")
-	// Lets callers swap in a different Java launcher. A warm-up AOT cache trained on a different JVM only gets a warning and goes unused.
-	if home := os.Getenv("PLANETILER_JAVA_HOME"); home != "" {
-		java = filepath.Join(home, "bin", "java")
-	}
+	home, cache := install()
+	javaHome := findJava(home)
+	java := filepath.Join(javaHome, "bin", "java")
 	if runtime.GOOS == "windows" {
 		java += ".exe"
 	}
-	check(ensureInstalled(cache))
 	sweepOldInstalls(cache)
 	unlock := lock(cache)
-	jar := filepath.Join(cache, "planetiler.jar")
+	jar := filepath.Join(home, "planetiler.jar")
 	launch := []string{"-jar", jar}
-	aotCache := filepath.Join(cache, "planetiler.aot")
+	// The JVM only uses a warm-up AOT cache with the Java build that trained it, so each Java gets its own. After a Java
+	// upgrade, runs go without one (and planetiler suggests `planetiler setup`) instead of warning about a stale one.
+	javaID := javaBuildID(javaHome)
+	aotCache := filepath.Join(cache, javaID+".aot")
 	if len(rest) > 0 && strings.HasSuffix(rest[0], ".java") {
 		// Java source mode: compile and run the profile with planetiler on the classpath.
 		cp := jar
@@ -74,7 +79,7 @@ func main() {
 		launch = []string{"--enable-native-access=ALL-UNNAMED", "-cp", cp}
 		// The JVM rejects a cache trained with -jar in source mode, so these runs share their own. It holds the JDK,
 		// compiler and planetiler classes but not the profile's, so training on one profile speeds up all of them.
-		aotCache = filepath.Join(cache, "planetiler-java.aot")
+		aotCache = filepath.Join(cache, javaID+"-java.aot")
 	}
 	// Concurrent trainers each write their own file and rename it into place, so no JVM ever sees a partial cache.
 	trainingOutput := fmt.Sprintf("%s.tmp-%d", aotCache, os.Getpid())
@@ -99,12 +104,14 @@ func main() {
 	setup := len(rest) > 0 && rest[0] == "setup"
 	workDir := ""
 	if setup {
-		fmt.Fprintln(os.Stderr, "planetiler is unpacked in", cache)
+		if payload != nil {
+			fmt.Fprintln(os.Stderr, "planetiler is unpacked in", cache)
+		}
 		// An empty working directory, so files the run writes relative to it don't end up next to the user's files
 		var err error
 		workDir, err = os.MkdirTemp("", "planetiler-setup-")
 		check(err)
-		data := filepath.Join(cache, "training")
+		data := filepath.Join(home, "training")
 		rest = []string{
 			"--osm_path=" + filepath.Join(data, "monaco-latest.osm.pbf"),
 			"--water_polygons_path=" + filepath.Join(data, "water_polygons.parquet"),
@@ -141,7 +148,7 @@ func main() {
 	code := run(cmd)
 
 	// Saving the cache is all `setup` is for, so it fails without one. A real run with --aot=train keeps its own result.
-	if aot == "train" && !saveAotCache(code, trainingOutput, aotCache) && setup && code == 0 {
+	if aot == "train" && !saveAotCache(code, trainingOutput, aotCache, javaID) && setup && code == 0 {
 		code = 1
 	}
 	if setup {
@@ -156,7 +163,7 @@ func main() {
 
 // saveAotCache keeps a trained warm-up AOT cache only if the training run succeeded, since the JVM writes one even
 // when the run fails early, trained on next to nothing. Returns whether it saved one.
-func saveAotCache(exitCode int, trainingOutput, aotCache string) bool {
+func saveAotCache(exitCode int, trainingOutput, aotCache, javaID string) bool {
 	if exitCode != 0 {
 		os.Remove(trainingOutput)
 		fmt.Fprintln(os.Stderr, "The run failed, so the warm-up AOT cache was not saved")
@@ -169,7 +176,40 @@ func saveAotCache(exitCode int, trainingOutput, aotCache string) bool {
 		return false
 	}
 	fmt.Fprintln(os.Stderr, "Saved the warm-up AOT cache to", aotCache)
+	// Caches for other Java builds (from before a Java upgrade) are unlikely to be used again.
+	others, _ := filepath.Glob(filepath.Join(filepath.Dir(aotCache), "*.aot"))
+	for _, f := range others {
+		if !strings.HasPrefix(filepath.Base(f), javaID) {
+			os.Remove(f)
+		}
+	}
 	return true
+}
+
+// findJava returns the home directory of the Java to run: PLANETILER_JAVA_HOME, else the bundled runtime, else (in
+// unbundled builds) JAVA_HOME, which the Homebrew formula sets to its openjdk. The bundled runtime wins over JAVA_HOME
+// because JAVA_HOME often points at an older Java.
+func findJava(home string) string {
+	if dir := os.Getenv("PLANETILER_JAVA_HOME"); dir != "" {
+		return dir
+	}
+	if bundled := filepath.Join(home, "runtime"); exists(bundled) {
+		return bundled
+	}
+	dir := os.Getenv("JAVA_HOME")
+	if dir == "" {
+		check(fmt.Errorf("planetiler needs Java 25 or later: set JAVA_HOME or PLANETILER_JAVA_HOME"))
+	}
+	return dir
+}
+
+// javaBuildID identifies the Java build in javaHome by its release file, which names the exact version and vendor.
+func javaBuildID(javaHome string) string {
+	release, err := os.ReadFile(filepath.Join(javaHome, "release"))
+	if err != nil {
+		return "jvm-" + shortHash(javaHome)
+	}
+	return "jvm-" + shortHash(string(release))
 }
 
 // run runs cmd as a child process and returns its exit code. The launcher stays the parent instead of exec-ing the JVM
@@ -202,6 +242,39 @@ func unquote(s string) string { return strings.Trim(s, "\"'") }
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// copyFile copies src to dst, unless they are the same file (which writing would truncate).
+func copyFile(src, dst string) error {
+	if srcInfo, dstInfo := statOrNil(src), statOrNil(dst); srcInfo != nil && dstInfo != nil && os.SameFile(srcInfo, dstInfo) {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	return writeFile(dst, in, 0o644)
+}
+
+func statOrNil(path string) os.FileInfo {
+	info, _ := os.Stat(path)
+	return info
+}
+
+func executableDir() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	// Package managers often link to the executable from their bin directory.
+	exe, err = filepath.EvalSymlinks(exe)
+	return filepath.Dir(exe), err
+}
+
+func must[T any](value T, err error) T {
+	check(err)
+	return value
 }
 
 func check(err error) {

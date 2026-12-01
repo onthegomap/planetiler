@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -14,21 +16,50 @@ import (
 	"time"
 )
 
-// The payload unpacks into its own directory per build (payloadID), under PLANETILER_CACHE_DIR or the user's cache
-// directory. It holds the Java runtime, planetiler.jar, the warm-up AOT cache and a lock file per running launcher.
+// The payload unpacks into its own directory per build (pt-<payloadID>), under PLANETILER_CACHE_DIR or the user's cache
+// directory. It holds the Java runtime, planetiler.jar, the warm-up AOT caches and a lock file per running launcher.
+// An unbundled build has no payload: planetiler.jar and the training data sit next to the executable, and its cache
+// directory only holds the warm-up AOT caches and lock files.
 
-func cacheDir() string {
+// install returns the directory with planetiler.jar, training/ and maybe runtime/ (when bundled), and the writable directory
+// for warm-up AOT caches and lock files (cache).
+func install() (home, cache string) {
+	if payload == nil { // unbundled
+		home = must(executableDir())
+		cache = cacheDir(installID(filepath.Join(home, "planetiler.jar")))
+		check(os.MkdirAll(cache, 0o755))
+		return home, cache
+	}
+	cache = cacheDir("pt-" + payloadID)
+	check(ensureInstalled(cache))
+	return cache, cache
+}
+
+func cacheDir(id string) string {
 	if dir := os.Getenv("PLANETILER_CACHE_DIR"); dir != "" {
 		// absolute, since `setup` runs java from another working directory
 		dir, err := filepath.Abs(dir)
 		check(err)
-		return filepath.Join(dir, payloadID)
+		return filepath.Join(dir, id)
 	}
 	base, err := os.UserCacheDir()
 	if err != nil {
 		base = os.TempDir()
 	}
-	return filepath.Join(base, "planetiler", payloadID)
+	return filepath.Join(base, "planetiler", id)
+}
+
+// installID names an unbundled install's cache directory like payloadID does for a payload. The JVM only uses a warm-up
+// AOT cache with the jar it was trained on, so a new jar (e.g. after an upgrade) gets a new directory and the sweep
+// removes the old one.
+func installID(jar string) string {
+	info := must(os.Stat(jar))
+	return "pt-" + shortHash(fmt.Sprint(jar, info.Size(), info.ModTime().UnixNano()))
+}
+
+func shortHash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])[:12]
 }
 
 // ensureInstalled unpacks the payload into cache unless it's already there.
@@ -42,7 +73,7 @@ func ensureInstalled(cache string) error {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.MkdirTemp(parent, payloadID+".tmp-")
+	tmp, err := os.MkdirTemp(parent, filepath.Base(cache)+".tmp-")
 	if err != nil {
 		return err
 	}
@@ -74,10 +105,11 @@ func lock(cache string) (unlock func()) {
 	return func() { os.Remove(path) }
 }
 
-// <payloadID> or <payloadID>.tmp-<random> (an unpack in progress, or one that was interrupted)
-var unpackedDir = regexp.MustCompile(`^[0-9a-f]{12}(\.tmp-.*)?$`)
+// pt-<payloadID> or pt-<installID>, or pt-<payloadID>.tmp-<random> (an unpack in progress, or one that was
+// interrupted). Launchers up to 0.11.0 named them without the pt- prefix.
+var unpackedDir = regexp.MustCompile(`^(pt-)?[0-9a-f]{12}(\.tmp-.*)?$`)
 
-// sweepOldInstalls removes the directories other launcher builds unpacked next to cache, unless one is in use, plus leftovers in
+// sweepOldInstalls removes the directories other launcher builds or installs use next to cache, unless one is in use, plus leftovers in
 // cache from launchers that were killed. Errors are ignored: whatever can't be removed now (e.g. a file another
 // process has open on Windows) goes on a later run.
 func sweepOldInstalls(cache string) {
@@ -85,10 +117,12 @@ func sweepOldInstalls(cache string) {
 	entries, _ := os.ReadDir(parent)
 	for _, e := range entries {
 		dir := filepath.Join(parent, e.Name())
-		// PLANETILER_CACHE_DIR may hold other files, so a directory named like an unpacked one must also contain
-		// planetiler.jar. Interrupted unpacks may not have it yet, and their name is specific enough on its own.
+		// PLANETILER_CACHE_DIR may hold other files, so a directory named like one of ours must also contain
+		// planetiler.jar, or a warm-up AOT cache for unbundled installs. Interrupted unpacks may not have either yet,
+		// and their name is specific enough on its own.
+		aotCaches, _ := filepath.Glob(filepath.Join(dir, "*.aot"))
 		ours := unpackedDir.MatchString(e.Name()) &&
-			(strings.Contains(e.Name(), ".tmp-") || exists(filepath.Join(dir, "planetiler.jar")))
+			(strings.Contains(e.Name(), ".tmp-") || exists(filepath.Join(dir, "planetiler.jar")) || len(aotCaches) > 0)
 		if dir != cache && e.IsDir() && ours && !inUse(dir) {
 			os.RemoveAll(dir)
 		}
