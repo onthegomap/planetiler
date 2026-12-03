@@ -1251,6 +1251,8 @@ public class Planetiler {
     if (onlyRunTests == null && !onlyDownloadSources) {
       // before anything prints, so a rerun that would overwrite the output stops with one line saying so
       checkOutput();
+      // fail fast if the configured tile encoder can't run here, rather than once the archive stage begins
+      TileArchiveWriter.checkTileEncoder(config, stats);
     }
     UNTIMED_LOGGER.atInfo().setMessage("{}, {} profile")
       .addArgument(BuildInfo::planetilerVersion)
