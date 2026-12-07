@@ -553,7 +553,6 @@ class ArgumentsTest {
       "unknown option --maxzom (did you mean --maxzoom?)",
       "unexpected argument \"shortbread\" (the profile or command goes first, before its options)"
     ), args.unknownOptions());
-    assertEquals(List.of(), args.unknownOptions());
   }
 
   @Test
@@ -708,5 +707,39 @@ class ArgumentsTest {
   void testLauncherOptionSetOutsideTheCommandLineIsNotSuggestedForItself() {
     var args = Arguments.fromArgs("--memory=4g");
     assertEquals(List.of("unknown option --memory"), args.unknownOptions(true));
+  }
+
+  @Test
+  void testFailOnUnknownOptionsNamesEach() {
+    var args = Arguments.fromArgs("--maxzom=15", "--area=monaco", "shortbread");
+    args.getInteger("maxzoom", "", 14);
+    args.getString("area", "", null);
+    var exception = assertThrows(IllegalArgumentException.class, args::failOnUnknownOptions);
+    assertTrue(exception.getMessage().startsWith(
+      "unknown option --maxzom (did you mean --maxzoom?), " +
+        "unexpected argument \"shortbread\" (the profile or command goes first, before its options), see "),
+      exception.getMessage());
+  }
+
+  @Test
+  void testFailOnUnknownOptionsPassesWhenEverythingIsRead() {
+    var args = Arguments.fromArgs("--maxzoom=15");
+    args.getInteger("maxzoom", "", 14);
+    assertDoesNotThrow(args::failOnUnknownOptions);
+  }
+
+  @Test
+  void testBlankArgumentsAreIgnored() {
+    var args = Arguments.fromArgs("", "--maxzoom=3", " ");
+    assertEquals(3, args.getInteger("maxzoom", "", 14));
+    assertEquals(List.of(), args.positional());
+    assertEquals(List.of(), args.unknownOptions());
+  }
+
+  @Test
+  void testWithDefaultDoesNotCountAsReadingAnAlias() {
+    var args = Arguments.fromArgs("--old-output=b.mbtiles").withDefault("output|old_output|-o", "data/new.pmtiles");
+    args.getString("output=<file>|-o", "output", "data/old.mbtiles");
+    assertEquals(List.of("unknown option --old-output"), args.unknownOptions());
   }
 }

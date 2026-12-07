@@ -141,7 +141,7 @@ public class Arguments {
    * To set {@code key=value}: {@code --key=value}, {@code --key value} or {@code key=value}. To set {@code key=true}:
    * {@code --key}, and {@code key=false}: {@code --no-key}. One-letter aliases like {@code -o value} work for options
    * that define one ({@code "output=<file>|-o"}). Other words, and everything after {@code --}, are
-   * {@link #positional()} arguments.
+   * {@link #positional()} arguments. Blank arguments are ignored.
    *
    * @param args arguments provided to main method
    * @return arguments parsed from command-line arguments
@@ -152,6 +152,10 @@ public class Arguments {
     Deque<String> remaining = new ArrayDeque<>(List.of(args));
     while (!remaining.isEmpty()) {
       String arg = remaining.poll().strip();
+      if (arg.isEmpty()) {
+        // skip scripts setting "" (unset variable)
+        continue;
+      }
       String[] kv = arg.split("=", 2);
       String key = SHORT_OPTION.matcher(kv[0]).matches() ? shortKey(kv[0].substring(1)) :
         kv[0].replaceAll("^[\\s-]+", "");
@@ -350,6 +354,14 @@ public class Arguments {
     return value;
   }
 
+  private boolean isSetUnderAnyName(String key) {
+    // don't count alias lookups as a flag read
+    Key parsed = Key.parse(key);
+    boolean setUnderLongName = Stream.concat(Stream.of(parsed.name()), parsed.aliases().stream())
+      .anyMatch(name -> provider.apply(normalize(prefix + name)) != null);
+    return setUnderLongName || (parsed.shortName() != null && provider.apply(shortKey(parsed.shortName())) != null);
+  }
+
   private Value lookupNormalized(String normalized) {
     registry.lookedUp.add(normalized);
     return provider.apply(normalized);
@@ -496,13 +508,18 @@ public class Arguments {
   }
 
   /**
-   * Logs a warning for each option set on the command line or in a config file that nothing has read (with the closest
-   * option that was read or that the launcher handles, when it looks like a typo), and for positional arguments when
-   * nothing reads them. Each one is only warned about once.
+   * Fails if an option set on the command line or in a config file hasn't been read, or if there are positional
+   * arguments and nothing reads them. Call it once everything has read its options.
+   *
+   * @throws IllegalArgumentException naming each unknown option (with the closest option that was read or that the
+   *                                  launcher handles, when it looks like a typo) and each unexpected argument
    */
-  // TODO fail instead of warning, after the 0.11 release
-  public void warnAboutUnknownOptions() {
-    unknownOptions().forEach(UNTIMED_LOGGER::warn);
+  public void failOnUnknownOptions() {
+    List<String> problems = unknownOptions();
+    if (!problems.isEmpty()) {
+      throw new IllegalArgumentException(
+        String.join(", ", problems) + ", see " + ArgumentHelp.planetilerCommand("--help"));
+    }
   }
 
   List<String> unknownOptions() {
@@ -516,19 +533,18 @@ public class Arguments {
       ArgumentHelp.launcherOptionNames(startedByLauncher).stream().map(Arguments::normalize)
     ).sorted().toList();
     for (String normalized : registry.setByUser.stream().sorted().toList()) {
-      if (!registry.lookedUp.contains(normalized) && registry.warnedAbout.add(normalized)) {
+      if (!registry.lookedUp.contains(normalized)) {
         // A launcher option set where the launcher doesn't look (a config file, an environment variable) gets here
         // under its own name, which isn't a typo.
-        String closest = EditDistance.closest(normalized, known.stream().filter(key -> !key.equals(normalized)).toList());
+        String closest =
+          EditDistance.closest(normalized, known.stream().filter(key -> !key.equals(normalized)).toList());
         result.add("unknown option " + displayName(normalized) +
           (closest == null ? "" : " (did you mean " + displayName(closest) + "?)"));
       }
     }
     if (!registry.positionalRead) {
       for (String arg : positionalWords()) {
-        if (registry.warnedAbout.add("positional " + arg)) {
-          result.add("unexpected argument \"" + arg + "\" (the profile or command goes first, before its options)");
-        }
+        result.add("unexpected argument \"" + arg + "\" (the profile or command goes first, before its options)");
       }
     }
     return result;
@@ -596,13 +612,13 @@ public class Arguments {
 
   /**
    * Call once a command has read all its options: {@link #printHelpIfRequested(String)}, then
-   * {@link #warnAboutUnknownOptions()}. Commands that read options later call those two separately.
+   * {@link #failOnUnknownOptions()}. Commands that read options later call those two separately.
    *
    * @param usage what follows the command in the usage line, e.g. {@code [options] <archive1> <archive2>}
    */
   public void printHelpOrCheckOptions(String usage) {
     printHelpIfRequested(usage);
-    warnAboutUnknownOptions();
+    failOnUnknownOptions();
   }
 
   /**
@@ -611,13 +627,13 @@ public class Arguments {
    */
   public void printHelpOrCheckOptions(String usage, List<String> examples) {
     printHelpIfRequested(all -> ArgumentHelp.commandHelp(options(), usage, examples, all));
-    warnAboutUnknownOptions();
+    failOnUnknownOptions();
   }
 
   /** Like {@link #printHelpOrCheckOptions(String)}, with the help from {@code helpText}. */
   public void printHelpOrCheckOptions(HelpText helpText) {
     printHelpIfRequested(helpText);
-    warnAboutUnknownOptions();
+    failOnUnknownOptions();
   }
 
   /** Stop logging argument values when they are read and return this instance. */
@@ -883,7 +899,7 @@ public class Arguments {
   public Map<String, String> toMap() {
     Map<String, String> result = new HashMap<>();
     // Through the provider, not get(), so that listing the values doesn't count as reading every option and hide the
-    // typos that warnAboutUnknownOptions reports.
+    // typos that failOnUnknownOptions reports.
     for (var key : keys.get()) {
       Value value = provider.apply(normalize(prefix + key));
       result.put(normalize(key), value == null ? null : value.value());
@@ -968,7 +984,7 @@ public class Arguments {
   public Arguments withDefault(Object key, Object value) {
     String keyWithoutDashes = key.toString().replaceFirst("^-*", "");
     // A default for the main name alone would beat an alias the user set, since the main name gets looked up first.
-    if (lookup(keyWithoutDashes, false) != null) {
+    if (isSetUnderAnyName(keyWithoutDashes)) {
       return this;
     }
     String name = normalize(prefix + Key.parse(keyWithoutDashes).name());

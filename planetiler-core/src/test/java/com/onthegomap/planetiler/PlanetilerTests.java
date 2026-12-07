@@ -2715,19 +2715,12 @@ class PlanetilerTests {
     }
   }
 
-  private static TileArchiveConfig.Format extractFormat(String args) {
-
-    final Optional<TileArchiveConfig.Format> format = Stream.of(TileArchiveConfig.Format.values())
-      .filter(fmt -> args.contains("--output-format=" + fmt.id()))
-      .findFirst();
-
-    if (format.isPresent()) {
-      return format.get();
-    } else if (args.contains("--output-format=")) {
-      throw new IllegalArgumentException("unhandled output format");
-    } else {
-      return TileArchiveConfig.Format.MBTILES;
-    }
+  private static TileArchiveConfig.Format extractFormat(Arguments arguments) {
+    String id = arguments.getString("output-format", "archive format to write", "mbtiles");
+    return Stream.of(TileArchiveConfig.Format.values())
+      .filter(fmt -> fmt.id().equals(id))
+      .findFirst()
+      .orElseThrow(() -> new IllegalArgumentException("unhandled output format"));
   }
 
   private static TileFormat extractTileFormat(String args) {
@@ -2785,13 +2778,14 @@ class PlanetilerTests {
     "--read-sources-sequentially",
   })
   void testPlanetilerRunner(String args) throws Exception {
-    var argParsed = Arguments.fromArgs(args.split(" "));
+    // Test-only options are read through the same instance the run gets, so they don't count as unknown options.
+    var arguments = Arguments.fromArgs(("--tmpdir=" + tempDir.resolve("data") + " " + args).split("\\s+"));
     Path originalOsm =
-      TestUtils.pathToResource(argParsed.getString("osm-test-path", "osm-test-path", "monaco-latest.osm.pbf"));
+      TestUtils.pathToResource(arguments.getString("osm-test-path", "osm-test-path", "monaco-latest.osm.pbf"));
     Path tempOsm = tempDir.resolve("monaco-temp.osm.pbf");
     final TileCompression tileCompression = extractTileCompression(args);
 
-    final TileArchiveConfig.Format format = extractFormat(args);
+    final TileArchiveConfig.Format format = extractFormat(arguments);
     final TileFormat tileFormat = extractTileFormat(args);
     final String outputUri;
     final Path outputPath;
@@ -2818,9 +2812,7 @@ class PlanetilerTests {
 
 
     Files.copy(originalOsm, tempOsm);
-    Planetiler.create(Arguments.fromArgs(
-      ("--tmpdir=" + tempDir.resolve("data") + " " + args).split("\\s+")
-    ))
+    Planetiler.create(arguments)
       .setProfile(new Profile.NullProfile() {
         @Override
         public void processFeature(SourceFeature source, FeatureCollector features) {
@@ -3002,9 +2994,10 @@ class PlanetilerTests {
   })
   void testPlanetilerRunnerGeoPackage(String args) throws Exception {
     Path mbtiles = tempDir.resolve("output.mbtiles");
-    String inputFile = Arguments.fromArgs(args).getString("input-file", "", "geopackage.gpkg.zip");
+    var arguments = Arguments.fromArgs((args + " --tmpdir=" + tempDir.resolve("data")).split("\\s+"));
+    String inputFile = arguments.getString("input-file", "", "geopackage.gpkg.zip");
 
-    Planetiler.create(Arguments.fromArgs((args + " --tmpdir=" + tempDir.resolve("data")).split("\\s+")))
+    Planetiler.create(arguments)
       .setProfile(new Profile.NullProfile() {
         @Override
         public void processFeature(SourceFeature source, FeatureCollector features) {
@@ -4165,5 +4158,19 @@ class PlanetilerTests {
       .run();
 
     assertEquals(expectedLookups, lookups.size());
+  }
+
+  @Test
+  void testUnknownOptionFailsBeforeTheRunStarts() {
+    Path output = tempDir.resolve("output.mbtiles");
+    var planetiler = Planetiler.create(Arguments.fromArgs("--tmpdir=" + tempDir.resolve("data"), "--maxzom=3"))
+      .setProfile(new Profile.NullProfile())
+      .addOsmSource("osm", TestUtils.pathToResource("monaco-latest.osm.pbf"))
+      .setOutput(output);
+
+    var exception = assertThrows(IllegalArgumentException.class, planetiler::run);
+    assertTrue(exception.getMessage().startsWith("unknown option --maxzom (did you mean --maxzoom?)"),
+      exception.getMessage());
+    assertFalse(Files.exists(output));
   }
 }
