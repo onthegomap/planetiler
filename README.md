@@ -18,7 +18,7 @@ Several full-featured basemaps are built using planetiler:
 
 - [OpenMapTiles](https://github.com/openmaptiles/planetiler-openmaptiles)
 - [Protomaps Basemaps](https://github.com/protomaps/basemaps/tree/main/tiles)
-- [Shortbread](./planetiler-shortbread/README.md)
+- [Shortbread](https://github.com/versatiles-org/planetiler-shortbread)
 
 You can also create your own custom base maps or overlays
 using [YAML](#option-1-custom-maps-using-yaml-no-java-required)
@@ -208,7 +208,7 @@ Missing inputs are downloaded into `data/sources` (for OpenMapTiles, change it w
 downloaded yourself, point planetiler at each one with its argument below and add `--offline`, so planetiler fails
 instead of downloading anything that is missing.
 
-[OpenMapTiles](planetiler-openmaptiles/README.md) (the default profile):
+[OpenMapTiles](https://github.com/openmaptiles/planetiler-openmaptiles) (the default profile):
 
 |                                   Source                                    |         Argument          |                                                                                                            Format                                                                                                            |
 |-----------------------------------------------------------------------------|---------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -217,7 +217,7 @@ instead of downloading anything that is missing.
 | [Lake centerlines](https://github.com/acalcutt/osm-lakelines)               | `--lake-centerlines-path` | GeoParquet: [lake_centerline.parquet](https://planetiler.onthegomap.com/lake_centerline.parquet), or convert `lake_centerline.shp.zip` with [shp2parquet.py](scripts/shp2parquet.py)                                         |
 | [Natural Earth](https://www.naturalearthdata.com/)                          | `--natural-earth-path`    | Shapefiles: the full [natural_earth_vector.zip](https://naciscdn.org/naturalearth/packages/natural_earth_vector.zip) package, or a directory with the zip of each table the profile reads (no longer the `.sqlite.zip` file) |
 
-[Shortbread](planetiler-shortbread/README.md) (`planetiler shortbread`):
+[Shortbread](https://github.com/versatiles-org/planetiler-shortbread) (`planetiler shortbread`):
 
 |                                   Source                                    |             Argument              |                                                                          Format                                                                           |
 |-----------------------------------------------------------------------------|-----------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
