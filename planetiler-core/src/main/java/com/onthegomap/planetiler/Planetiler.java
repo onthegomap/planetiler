@@ -69,7 +69,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -481,27 +483,25 @@ public class Planetiler {
   /** Returns the shapefiles in {@code file} named like the files of {@code urls}, in the order of the URLs. */
   private static List<Path> findShapefilesMatchingUrls(Path file, List<String> urls, String globPattern,
     String argPrefix) {
-    Map<String, Path> neededByName = new LinkedHashMap<>();
+    Set<String> neededNames = new LinkedHashSet<>();
     for (String url : urls) {
       String fileName = url.substring(url.lastIndexOf('/') + 1).replaceFirst("\\.zip$", "");
-      neededByName.put(fileName.endsWith(".shp") ? fileName : fileName + ".shp", null);
+      neededNames.add(fileName.endsWith(".shp") ? fileName : fileName + ".shp");
     }
+    Map<String, Path> foundByName = new HashMap<>();
     for (Path shapefile : findShapefiles(file, globPattern)) {
       String fileName = shapefile.getFileName().toString();
-      if (neededByName.containsKey(fileName) && neededByName.put(fileName, shapefile) != null) {
+      if (neededNames.contains(fileName) && foundByName.put(fileName, shapefile) != null) {
         throw new FileFormatException(file + " contains more than one " + fileName);
       }
     }
-    List<String> missing = neededByName.entrySet().stream()
-      .filter(entry -> entry.getValue() == null)
-      .map(Map.Entry::getKey)
-      .toList();
+    List<String> missing = neededNames.stream().filter(name -> !foundByName.containsKey(name)).toList();
     if (!missing.isEmpty()) {
       throw new FileFormatException(file + " is missing " + missing.size() + " of the " + urls.size() +
         " shapefiles needed (" + String.join(", ", missing) + "), set " + argPrefix +
         "-path to a directory to download them into, or a .zip file containing them");
     }
-    return List.copyOf(neededByName.values());
+    return neededNames.stream().map(foundByName::get).toList();
   }
 
   /**

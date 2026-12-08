@@ -18,7 +18,7 @@ Several full-featured basemaps are built using planetiler:
 
 - [OpenMapTiles](https://github.com/openmaptiles/planetiler-openmaptiles)
 - [Protomaps Basemaps](https://github.com/protomaps/basemaps/tree/main/tiles)
-- [Shortbread](./planetiler-custommap/src/main/resources/samples/shortbread.yml)
+- [Shortbread](./planetiler-shortbread/README.md)
 
 You can also create your own custom base maps or overlays
 using [YAML](#option-1-custom-maps-using-yaml-no-java-required)
@@ -167,21 +167,6 @@ The examples in this README use `planetiler` as the command. Substitute the comm
   `--help-all` every option
 - `--verbose` lists every option with its value and where that value came from
 
-### Input files for the OpenMapTiles profile
-
-By default, inputs are downloaded into `data/sources` (change it with `--download-dir`). You can also download manually
-from these sources and point planetiler at them with the following CLI args:
-
-|                                   Source                                    |         Argument          |                                                                                                            Format                                                                                                            |
-|-----------------------------------------------------------------------------|---------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [OpenStreetMap](https://www.openstreetmap.org/)                             | `--osm-path`              | `.osm.pbf` file, e.g. from [Geofabrik](https://download.geofabrik.de/)                                                                                                                                                       |
-| [Water polygons](https://osmdata.openstreetmap.de/data/water-polygons.html) | `--water-polygons-path`   | GeoParquet: [water_polygons.parquet](https://planetiler.onthegomap.com/water_polygons.parquet), or convert `water-polygons-split-3857.zip` with [shp2parquet.py](scripts/shp2parquet.py)                                     |
-| [Lake centerlines](https://github.com/acalcutt/osm-lakelines)               | `--lake-centerlines-path` | GeoParquet: [lake_centerline.parquet](https://planetiler.onthegomap.com/lake_centerline.parquet), or convert `lake_centerline.shp.zip` with [shp2parquet.py](scripts/shp2parquet.py)                                         |
-| [Natural Earth](https://www.naturalearthdata.com/)                          | `--natural-earth-path`    | Shapefiles: the full [natural_earth_vector.zip](https://naciscdn.org/naturalearth/packages/natural_earth_vector.zip) package, or a directory with the zip of each table the profile reads (no longer the `.sqlite.zip` file) |
-| [Wikidata](https://www.wikidata.org/) name translations (optional)          | `--wikidata-cache`        | JSON file written by an earlier run with `--fetch-wikidata`, used when present                                                                                                                                               |
-
-Then add `--offline` so Planetiler fails instead of downloading anything that is missing.
-
 ### Memory
 
 Give the JVM about 0.5x the size of the input `.osm.pbf` file, leaving the rest of your RAM for memory-mapped files.
@@ -216,6 +201,29 @@ tileserver-gl-light data/output.mbtiles
 ```
 
 Then open http://localhost:8080 to view tiles.
+
+### Input files
+
+Missing inputs are downloaded into `data/sources` (for OpenMapTiles, change it with `--download-dir`). To use files you
+downloaded yourself, point planetiler at each one with its argument below and add `--offline`, so planetiler fails
+instead of downloading anything that is missing.
+
+[OpenMapTiles](planetiler-openmaptiles/README.md) (the default profile):
+
+|                                   Source                                    |         Argument          |                                                                                                            Format                                                                                                            |
+|-----------------------------------------------------------------------------|---------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [OpenStreetMap](https://www.openstreetmap.org/)                             | `--osm-path`              | `.osm.pbf` file, e.g. from [Geofabrik](https://download.geofabrik.de/)                                                                                                                                                       |
+| [Water polygons](https://osmdata.openstreetmap.de/data/water-polygons.html) | `--water-polygons-path`   | GeoParquet: [water_polygons.parquet](https://planetiler.onthegomap.com/water_polygons.parquet), or convert `water-polygons-split-3857.zip` with [shp2parquet.py](scripts/shp2parquet.py)                                     |
+| [Lake centerlines](https://github.com/acalcutt/osm-lakelines)               | `--lake-centerlines-path` | GeoParquet: [lake_centerline.parquet](https://planetiler.onthegomap.com/lake_centerline.parquet), or convert `lake_centerline.shp.zip` with [shp2parquet.py](scripts/shp2parquet.py)                                         |
+| [Natural Earth](https://www.naturalearthdata.com/)                          | `--natural-earth-path`    | Shapefiles: the full [natural_earth_vector.zip](https://naciscdn.org/naturalearth/packages/natural_earth_vector.zip) package, or a directory with the zip of each table the profile reads (no longer the `.sqlite.zip` file) |
+
+[Shortbread](planetiler-shortbread/README.md) (`planetiler shortbread`):
+
+|                                   Source                                    |             Argument              |                                                                          Format                                                                           |
+|-----------------------------------------------------------------------------|-----------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
+| [OpenStreetMap](https://www.openstreetmap.org/)                             | `--osm-path`                      | `.osm.pbf` file, e.g. from [Geofabrik](https://download.geofabrik.de/)                                                                                    |
+| [Water polygons](https://osmdata.openstreetmap.de/data/water-polygons.html) | `--ocean-path`                    | GeoParquet, the same file as OpenMapTiles' `--water-polygons-path`                                                                                        |
+| [Natural Earth](https://www.naturalearthdata.com/) countries (optional)     | `--ne-10m-admin-0-countries-path` | [ne_10m_admin_0_countries.zip](https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_0_countries.zip), only read with the `locale_names` experiment |
 
 ### Scripts and long runs
 
