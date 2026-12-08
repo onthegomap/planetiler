@@ -50,6 +50,7 @@ import com.onthegomap.planetiler.util.StubDownloader;
 import com.onthegomap.planetiler.util.TileSizeStats;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -3814,6 +3815,43 @@ class PlanetilerTests {
     assertEquals(zip + " is missing 2 of the 3 shapefiles needed (ne_10m_rivers_lake_centerlines.shp, " +
       "ne_10m_roads.shp), set --shapes-path to a directory to download them into, or a .zip file containing them",
       exception.getMessage());
+  }
+
+  @Test
+  void testShapefileSourceFromSeveralUrlsIgnoresDuplicatesOfShapefilesItDoesNotRead() throws IOException {
+    // Natural Earth's full package has copies of tables in its tools/ directory, see #1743
+    Path zip = naturalEarthZipWithOceanCopiesInTools();
+    Set<Long> featureIds = ConcurrentHashMap.newKeySet();
+    shapefileUrlsSource(List.of(
+      "https://naciscdn.org/naturalearth/50m/cultural/ne_50m_urban_areas.zip"
+    ), featureIds, "--shapes-path=" + zip).run();
+
+    assertEquals(8, featureIds.size());
+  }
+
+  @Test
+  void testShapefileSourceFromSeveralUrlsFailsOnDuplicatesOfShapefilesItReads() throws IOException {
+    Path zip = naturalEarthZipWithOceanCopiesInTools();
+    List<String> urls = List.of("https://naciscdn.org/naturalearth/10m/physical/ne_10m_ocean.zip");
+
+    var exception = assertThrows(FileFormatException.class,
+      () -> shapefileUrlsSource(urls, Set.of(), "--shapes-path=" + zip));
+    assertEquals(zip + " contains more than one ne_10m_ocean.shp", exception.getMessage());
+  }
+
+  private Path naturalEarthZipWithOceanCopiesInTools() throws IOException {
+    Path zip = tempDir.resolve("natural_earth_vector.zip");
+    Files.copy(TestUtils.pathToResource("natural_earth_shapefiles.zip"), zip);
+    try (var zipFs = FileSystems.newFileSystem(zip)) {
+      for (String copyDir : List.of("tools/a", "tools/b")) {
+        Files.createDirectories(zipFs.getPath(copyDir));
+        for (String extension : List.of("shp", "shx", "dbf", "prj", "cpg")) {
+          Files.copy(zipFs.getPath("10m_physical/ne_10m_ocean." + extension),
+            zipFs.getPath(copyDir, "ne_10m_ocean." + extension));
+        }
+      }
+    }
+    return zip;
   }
 
   // files that sourcesFromEveryReader reads, by path under tempDir/sources (also their URL under http://host/)

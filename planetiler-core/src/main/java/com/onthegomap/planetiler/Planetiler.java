@@ -71,6 +71,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -482,31 +483,25 @@ public class Planetiler {
   /** Returns the shapefiles in {@code file} named like the files of {@code urls}, in the order of the URLs. */
   private static List<Path> findShapefilesMatchingUrls(Path file, List<String> urls, String globPattern,
     String argPrefix) {
-    Map<String, Path> byName = new HashMap<>();
+    Set<String> neededNames = new LinkedHashSet<>();
+    for (String url : urls) {
+      String fileName = url.substring(url.lastIndexOf('/') + 1).replaceFirst("\\.zip$", "");
+      neededNames.add(fileName.endsWith(".shp") ? fileName : fileName + ".shp");
+    }
+    Map<String, Path> foundByName = new HashMap<>();
     for (Path shapefile : findShapefiles(file, globPattern)) {
       String fileName = shapefile.getFileName().toString();
-      if (byName.put(fileName, shapefile) != null) {
+      if (neededNames.contains(fileName) && foundByName.put(fileName, shapefile) != null) {
         throw new FileFormatException(file + " contains more than one " + fileName);
       }
     }
-    List<Path> result = new ArrayList<>();
-    List<String> missing = new ArrayList<>();
-    for (String url : urls) {
-      String fileName = url.substring(url.lastIndexOf('/') + 1).replaceFirst("\\.zip$", "");
-      fileName = fileName.endsWith(".shp") ? fileName : fileName + ".shp";
-      Path shapefile = byName.get(fileName);
-      if (shapefile == null) {
-        missing.add(fileName);
-      } else {
-        result.add(shapefile);
-      }
-    }
+    List<String> missing = neededNames.stream().filter(name -> !foundByName.containsKey(name)).toList();
     if (!missing.isEmpty()) {
       throw new FileFormatException(file + " is missing " + missing.size() + " of the " + urls.size() +
         " shapefiles needed (" + String.join(", ", missing) + "), set " + argPrefix +
         "-path to a directory to download them into, or a .zip file containing them");
     }
-    return result;
+    return neededNames.stream().map(foundByName::get).toList();
   }
 
   /**
