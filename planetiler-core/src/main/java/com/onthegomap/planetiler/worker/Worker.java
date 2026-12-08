@@ -8,7 +8,6 @@ import com.onthegomap.planetiler.util.CompletableFutures;
 import com.onthegomap.planetiler.util.LogUtil;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -80,18 +79,6 @@ public class Worker {
     }
     es.shutdown();
     done = CompletableFutures.joinFutures(results);
-  }
-
-  /** @deprecated use {@link CompletableFutures#joinFutures(CompletableFuture[])} */
-  @Deprecated(since = "0.10.3", forRemoval = true)
-  public static CompletableFuture<Void> joinFutures(CompletableFuture<?>... futures) {
-    return CompletableFutures.joinFutures(futures);
-  }
-
-  /** @deprecated use {@link CompletableFutures#joinFutures(Collection)} */
-  @Deprecated(since = "0.10.3", forRemoval = true)
-  public static CompletableFuture<Void> joinFutures(Collection<CompletableFuture<?>> futures) {
-    return CompletableFutures.joinFutures(futures);
   }
 
   public String getPrefix() {

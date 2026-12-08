@@ -68,17 +68,6 @@ public class Translations {
   }
 
   /**
-   * Mutates this translation instance to add {@code provider} which will be used before all other providers.
-   *
-   * @deprecated
-   */
-  @Deprecated(forRemoval = true)
-  public Translations addTranslationProvider(TranslationProvider provider) {
-    providers.add(0, provider);
-    return this;
-  }
-
-  /**
    * Mutates this translation instance to add {@code provider} which will be used only if all existing providers fail to
    * produce a translation for a given language.
    */

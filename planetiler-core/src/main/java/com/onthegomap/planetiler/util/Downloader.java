@@ -8,7 +8,6 @@ import com.onthegomap.planetiler.reader.remote.CachedRangeFile;
 import com.onthegomap.planetiler.stats.ProgressLoggers;
 import com.onthegomap.planetiler.stats.SourceProgress;
 import com.onthegomap.planetiler.worker.RunnableThatThrows;
-import java.io.ByteArrayInputStream;
 import java.io.Closeable;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -124,19 +123,6 @@ public class Downloader implements Closeable {
 
   public static Downloader create(PlanetilerConfig config) {
     return new Downloader(config, config.downloadChunkSizeMB() * 1_000_000L);
-  }
-
-  /**
-   * Returns the contents of {@code url} read with a short-lived downloader.
-   *
-   * @deprecated use {@link #openStream(String)} on the shared downloader so requests share its limits; this only
-   *             remains for planetiler-openmaptiles' code generator until it moves over
-   */
-  @Deprecated(forRemoval = true)
-  public static InputStream openStream(String url, PlanetilerConfig config) throws IOException {
-    try (var downloader = create(config); var in = downloader.openStream(url)) {
-      return new ByteArrayInputStream(in.readAllBytes());
-    }
   }
 
   /**

@@ -907,16 +907,6 @@ public class Arguments {
     return result;
   }
 
-  /**
-   * Returns a copy of this instance that isn't silenced.
-   *
-   * @deprecated options are now listed once each in {@link #options()}, so use {@link #copy()}
-   */
-  @Deprecated(forRemoval = true)
-  public Arguments withExactlyOnceLogging() {
-    return copy();
-  }
-
   public boolean silenced() {
     return silent;
   }
