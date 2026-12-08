@@ -115,7 +115,7 @@ public class PlanetilerCli {
 
   private static void openMapTiles(String[] args) {
     OpenMapTilesMain.run(Arguments.fromArgsOrConfigFile(args)
-      .withDefault("output|mbtiles|-o", Path.of("data", "output.pmtiles")));
+      .withDefault("output|-o", Path.of("data", "output.pmtiles")));
   }
 
   private static EntryPoint shortbreadVersion(String version) {

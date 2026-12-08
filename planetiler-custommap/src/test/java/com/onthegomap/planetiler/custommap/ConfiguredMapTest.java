@@ -36,7 +36,6 @@ class ConfiguredMapTest {
   public static void runPlanetiler() throws Exception {
     Path dbPath = tmpDir.resolve("output.mbtiles");
     ConfiguredMapMain.main(
-      "generate-custom",
       // Use local data extracts instead of downloading
       "--schema=" + TestConfigurableUtils.pathToSample("owg_simple.yml"),
       "--osm_path=" + TestUtils.pathToResource("monaco-latest.osm.pbf"),

@@ -1230,6 +1230,8 @@ public class Planetiler {
     } else if (quiet) {
       LogUtil.setLevel(Level.WARN);
     }
+    // Checked before anything else can fail or print, so that a typo is the first thing reported.
+    arguments.failOnUnknownOptions();
     if (profile() == null) {
       throw new IllegalArgumentException("No profile specified");
     }
@@ -1260,7 +1262,6 @@ public class Planetiler {
         config.threads(),
         Format.defaultInstance().storage(ProcessInfo.getMaxMemoryBytes()));
     }
-    arguments.warnAboutUnknownOptions();
     if (verbose) {
       System.out.println(ArgumentHelp.verboseList(arguments.options(), profileName() + " options"));
       arguments.logOptionsReadFromNowOn();
