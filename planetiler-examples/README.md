@@ -89,7 +89,7 @@ public static void main(String... args) throws Exception {
     .setProfile(new MyProfile())
     // if input.pbf not found, download Monaco from Geofabrik
     .addOsmSource("osm", Path.of("data", "sources", "input.pbf"), "geofabrik:monaco")
-    .overwriteOutput("mbtiles", Path.of("data", "toilets.mbtiles"))
+    .overwriteOutput(Path.of("data", "toilets.mbtiles"))
     .run();
 }
 ```
@@ -149,8 +149,8 @@ public void integrationTest(@TempDir Path tmpDir) throws Exception {
   MyProfile.main(
     "--osm_path=" + TestUtils.pathToResource("monaco-latest.osm.pbf"),
     "--tmp=" + tmpDir,
-    "--output=" + mbtilesPath,
-    ));
+    "--output=" + mbtilesPath
+  );
   try (Mbtiles mbtiles = Mbtiles.newReadOnlyDatabase(mbtilesPath)) {
     Map<String, String> metadata = mbtiles.metadata().getAll();
     assertEquals("My Profile", metadata.get("name"));

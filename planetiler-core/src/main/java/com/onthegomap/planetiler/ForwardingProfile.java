@@ -367,14 +367,6 @@ public abstract class ForwardingProfile implements Profile {
     List<VectorTile.Feature> postProcess(int zoom, List<VectorTile.Feature> items) throws GeometryException;
   }
 
-  /** @deprecated use {@link LayerPostProcessor} instead */
-  @Deprecated(forRemoval = true)
-  public interface LayerPostProcesser extends LayerPostProcessor {}
-
-  /** @deprecated use {@link LayerPostProcessor} or {@link TilePostProcessor} instead */
-  @Deprecated(forRemoval = true)
-  public interface FeaturePostProcessor extends LayerPostProcessor {}
-
   /**
    * Handlers should implement this interface to post-process all features in a vector tile before writing to an
    * archive.

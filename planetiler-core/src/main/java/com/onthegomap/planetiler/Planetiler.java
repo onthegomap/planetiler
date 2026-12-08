@@ -110,7 +110,7 @@ import org.slf4j.event.Level;
  *     .addShapefileSource("shapefile", Path.of("shapefile.zip"))
  *     .addNaturalEarthSource("natural_earth", Path.of("natural_earth.zip"))
  *     .addOsmSource("osm", Path.of("source.osm.pbf"))
- *     .setOutput("mbtiles", Path.of("output.mbtiles"))
+ *     .setOutput(Path.of("output.mbtiles"))
  *     .run();
  * }</code>
  * </pre>
@@ -1097,21 +1097,6 @@ public class Planetiler {
   }
 
   /**
-   * Sets the location of the output archive to write rendered tiles to.
-   *
-   * @deprecated Use {@link #setOutput(String)} instead
-   */
-  @Deprecated(forRemoval = true)
-  public Planetiler setOutput(String argument, Path fallback) {
-    this.output =
-      TileArchiveConfig
-        .from(arguments.withGroup(ArgumentGroup.OUTPUT)
-          .getString("output=<file>|" + argument + "|-o", ".pmtiles, .mbtiles, or a directory of tiles",
-            fallback.toString()));
-    return this;
-  }
-
-  /**
    * Sets the location of the output archive to write rendered tiles to. Fails if the archive already exists.
    * <p>
    * To override the location of the file, set {@code argument=newpath} in the arguments. To set options for the output
@@ -1130,17 +1115,6 @@ public class Planetiler {
   /** Alias for {@link #setOutput(String)} which infers the output type based on extension. */
   public Planetiler setOutput(Path path) {
     return setOutput(path.toString());
-  }
-
-  /**
-   * Sets the location of the output archive to write rendered tiles to.
-   *
-   * @deprecated Use {@link #overwriteOutput(String)} instead
-   */
-  @Deprecated(forRemoval = true)
-  public Planetiler overwriteOutput(String argument, Path fallback) {
-    this.overwrite = true;
-    return setOutput(argument, fallback);
   }
 
   /**
