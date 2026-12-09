@@ -777,7 +777,7 @@ public class TiledGeometry {
     @Override
     public String toString() {
       return "CoveredTiles{z=" + z + ", tiles=" + FORMAT.integer(bitmap.getCardinality()) + ", storage=" +
-        FORMAT.storage(bitmap.getSizeInBytes()) + "B}";
+        FORMAT.storage(bitmap.getSizeInBytes()) + "}";
     }
 
     public Stream<TileCoord> stream() {

@@ -1,5 +1,7 @@
 package com.onthegomap.planetiler.stats;
 
+import static com.onthegomap.planetiler.util.AnsiColors.green;
+
 import com.onthegomap.planetiler.util.Format;
 import java.util.List;
 import java.util.function.Function;
@@ -13,6 +15,9 @@ import java.util.stream.Collectors;
  * natural_earth    download: [  31M  79%   1M/s ]
  * lake_centerlines download:                      read: [  120  12%   80/s ] write: [   1k  700/s ]
  * </pre>
+ * <p>
+ * A source that has been read and processed completely shows its final counts once more, followed by a green
+ * "✓ done", then disappears.
  *
  * <p>
  * Not thread safe, only the thread that logs progress may use it.
@@ -39,7 +44,10 @@ final class SourceProgressLogger {
     return shown.stream().map(row -> row.render(downloadWidth)).collect(Collectors.joining(System.lineSeparator()));
   }
 
-  /** Returns the cells of the first source, with an empty {@code read:} until its reader has opened it. */
+  /**
+   * Returns the cells of the first source, or {@code reading metadata...} until it downloads or its reader has opened
+   * it.
+   */
   String cells() {
     return rows.getFirst().cells();
   }
@@ -81,16 +89,26 @@ final class SourceProgressLogger {
       if (read != null) {
         result.append(" ").append(readAndWritten());
       }
+      // a source whose download finished before reading started is not done yet
+      if (!source.isInProgress() && source.isFinishedReading()) {
+        result.append(" ").append(green("✓ done"));
+      }
       return result.toString();
     }
 
     String cells() {
       initCells();
+      // until then readers look up which files to read and open them, like a remote catalog and parquet footers
+      if (download == null && read == null) {
+        return " reading metadata...";
+      }
       StringBuilder result = new StringBuilder();
       if (download != null) {
         result.append(" ").append(download.render(false));
       }
-      result.append(" ").append(read == null ? "read:" : readAndWritten());
+      if (read != null) {
+        result.append(" ").append(readAndWritten());
+      }
       return result.toString();
     }
 

@@ -121,9 +121,12 @@ public class Format {
     );
   }
 
-  /** Returns a number of bytes formatted like "123" "1.2k" "240M", etc. */
+  /**
+   * Returns a number of bytes formatted like "123B" "1.2kB" "240MB", etc. using powers of 1000, left-padded to 5
+   * characters if {@code pad} is true.
+   */
   public String storage(Number num, boolean pad) {
-    return format(num, pad, STORAGE_SUFFIXES);
+    return format(num, pad, STORAGE_SUFFIXES, "B");
   }
 
   /** Alias for {@link #storage(Number, boolean)} where {@code pad=false}. */
@@ -138,28 +141,29 @@ public class Format {
 
   /** Returns a number formatted like "123" "1.2k" "2.5B", etc. */
   public String numeric(Number num, boolean pad) {
-    return format(num, pad, NUMERIC_SUFFIXES);
+    return format(num, pad, NUMERIC_SUFFIXES, "");
   }
 
-  private String format(Number num, boolean pad, NavigableMap<Long, String> suffixes) {
+  private String format(Number num, boolean pad, NavigableMap<Long, String> suffixes, String unit) {
+    int width = pad ? 4 + unit.length() : 0;
     long value = num.longValue();
     double doubleValue = num.doubleValue();
     if (value < 0) {
-      return padLeft("-", pad ? 4 : 0);
+      return padLeft("-", width);
     } else if (doubleValue > 0 && doubleValue < 1) {
-      return padLeft("<1", pad ? 4 : 0);
+      return padLeft("<1" + unit, width);
     } else if (value < 1000) {
       // 0-999
-      return padLeft(Long.toString(value), pad ? 4 : 0);
+      return padLeft(value + unit, width);
     }
 
     Map.Entry<Long, String> e = suffixes.floorEntry(value);
     Long divideBy = e.getKey();
-    String suffix = e.getValue();
+    String suffix = e.getValue() + unit;
 
     long truncated = value / (divideBy / 10);
     boolean hasDecimal = truncated < 100 && (truncated % 10 != 0);
-    return padLeft(hasDecimal ? decimal(truncated / 10d) + suffix : (truncated / 10) + suffix, pad ? 4 : 0);
+    return padLeft(hasDecimal ? decimal(truncated / 10d) + suffix : (truncated / 10) + suffix, width);
   }
 
   /** Returns 0.0-1.0 as a "0%" - "100%" with no decimal points. */

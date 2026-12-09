@@ -193,7 +193,7 @@ public class ResourceUsage {
 
     /** Returns the sentence saying that {@code usedFor} needs {@code requested} but only {@code limit} is there. */
     default String notEnough(String usedFor, long requested, long limit) {
-      return "Not enough %s for %s: needs about %sB, %sB available.".formatted(description(), usedFor,
+      return "Not enough %s for %s: needs about %s, %s available.".formatted(description(), usedFor,
         FORMAT.storage(requested), FORMAT.storage(limit));
     }
   }
@@ -219,7 +219,7 @@ public class ResourceUsage {
     @Override
     public String notEnough(String usedFor, long requested, long limit) {
       long suggested = requested * 3 / 2;
-      return "Not enough memory for %s: needs about %sB, current limit is %sB. Try %s.".formatted(usedFor,
+      return "Not enough memory for %s: needs about %s, current limit is %s. Try %s.".formatted(usedFor,
         FORMAT.storage(requested), FORMAT.storage(limit), ArgumentHelp.memoryLimitExample(suggested));
     }
   }
@@ -270,7 +270,7 @@ public class ResourceUsage {
 
     @Override
     public String notEnough(String usedFor, long requested, long limit) {
-      return "Not enough disk space on %s for %s: needs about %sB, %sB free.".formatted(fileStore, usedFor,
+      return "Not enough disk space on %s for %s: needs about %s, %s free.".formatted(fileStore, usedFor,
         FORMAT.storage(requested), FORMAT.storage(limit));
     }
   }

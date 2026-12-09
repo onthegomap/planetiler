@@ -36,11 +36,14 @@ class FormatTest {
 
   @ParameterizedTest
   @CsvSource({
-    "999,999,en",
-    "1000,1k,en",
-    "9999,9.9k,en",
-    "5.5e9,5.5G,en",
-    "5.5e9,'5,5G',fr",
+    "0,0B,en",
+    "0.5,<1B,en",
+    "999,999B,en",
+    "1000,1kB,en",
+    "9999,9.9kB,en",
+    "5.5e9,5.5GB,en",
+    "5.5e9,'5,5GB',fr",
+    "-1,-,en",
   })
   void testFormatStorage(Double number, String expected, Locale locale) {
     assertEquals(expected, Format.forLocale(locale).storage(number, false));

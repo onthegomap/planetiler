@@ -29,6 +29,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -132,7 +133,7 @@ class ParquetReaderTest {
 
     SourceFeatureProcessor.process("source", List.of(source), List.of(), featureGroup, aroundBoston, profile, stats);
 
-    String log = TestUtils.withoutColors(ProgressLoggers.create().addSourceProgress(source.progress()).getLog());
+    String log = TestUtils.withoutColors(ProgressLoggers.createForLocale(Locale.US).addSourceProgress(source.progress()).getLog());
     assertTrue(log.startsWith(" read: [    3 100% "), log);
   }
 

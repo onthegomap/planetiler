@@ -58,7 +58,7 @@ public class FailureReport {
     boolean fromOtherThread = false;
     for (Throwable e = failure; e != null; e = e.getCause()) {
       if (e instanceof OutOfMemoryError) {
-        return "Ran out of memory (current limit is %sB). Try a larger limit like %s.".formatted(
+        return "Ran out of memory (current limit is %s). Try a larger limit like %s.".formatted(
           FORMAT.storage(ProcessInfo.getMaxMemoryBytes()),
           ArgumentHelp.memoryLimitExample(ProcessInfo.getMaxMemoryBytes() * 2));
       } else if (e instanceof InsufficientResourcesException) {

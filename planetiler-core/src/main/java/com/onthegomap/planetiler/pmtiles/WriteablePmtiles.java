@@ -230,17 +230,17 @@ public final class WriteablePmtiles implements WriteableTileArchive {
         LOGGER.debug("# addressed tiles: {}", numAddressedTiles);
         LOGGER.debug("# of tile entries: {}", entries.size());
         LOGGER.debug("# of tile contents: {}", (hashToOffset.size() + numUnhashedTiles));
-        LOGGER.debug("Root directory: {}B", format.storage(directories.root.length, false));
+        LOGGER.debug("Root directory: {}", format.storage(directories.root.length, false));
 
         LOGGER.debug("# leaves: {}", directories.numLeaves);
         if (directories.numLeaves > 0) {
-          LOGGER.debug("Leaf directories: {}B", format.storage(directories.leaves.length, false));
+          LOGGER.debug("Leaf directories: {}", format.storage(directories.leaves.length, false));
           LOGGER
-            .debug("Avg leaf size: {}B", format.storage(directories.leaves.length / directories.numLeaves, false));
+            .debug("Avg leaf size: {}", format.storage(directories.leaves.length / directories.numLeaves, false));
         }
 
         LOGGER
-          .debug("Total dir bytes: {}B", format.storage(directories.root.length + directories.leaves.length, false));
+          .debug("Total dir bytes: {}", format.storage(directories.root.length + directories.leaves.length, false));
         double tot = (double) directories.root.length + directories.leaves.length;
         LOGGER.debug("Average bytes per addressed tile: {}", tot / numAddressedTiles);
       }

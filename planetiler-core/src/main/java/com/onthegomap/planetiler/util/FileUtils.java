@@ -25,6 +25,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.ToLongFunction;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import java.util.zip.ZipEntry;
@@ -134,10 +135,17 @@ public class FileUtils {
 
   /** Returns the directory usage of all files until {@code path} or 0 if missing/inaccessible. */
   public static long directorySize(Path path) {
+    return directorySize(path, FileUtils::fileSize);
+  }
+
+  /**
+   * Returns the sum of {@code fileSize} over all files under {@code path}, or 0 if it is missing / inaccessible.
+   */
+  public static long directorySize(Path path, ToLongFunction<Path> fileSize) {
     try (var walker = Files.walk(path)) {
       return walker
         .filter(Files::isRegularFile)
-        .mapToLong(FileUtils::fileSize)
+        .mapToLong(fileSize)
         .sum();
     } catch (IOException _) {
       return 0;
@@ -327,7 +335,7 @@ public class FileUtils {
 
         if (totalSize > ZIP_THRESHOLD_SIZE) {
           throw new IOException("The uncompressed data size " + FORMAT.storage(totalSize) +
-            "B is too much for the application resource capacity");
+            " is too much for the application resource capacity");
         }
       }
     } catch (IOException e) {
@@ -382,7 +390,7 @@ public class FileUtils {
 
             if (totalSizeArchive > ZIP_THRESHOLD_SIZE) {
               throw new IOException("The uncompressed data size " + FORMAT.storage(totalSizeArchive) +
-                "B is too much for the application resource capacity");
+                " is too much for the application resource capacity");
             }
 
             if (totalEntryArchive > ZIP_THRESHOLD_ENTRIES) {

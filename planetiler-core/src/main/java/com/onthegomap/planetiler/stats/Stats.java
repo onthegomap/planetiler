@@ -64,7 +64,7 @@ public interface Stats extends AutoCloseable {
       for (var entry : monitoredFiles().entrySet()) {
         long size = entry.getValue().sizeProvider().getAsLong();
         if (size > 0) {
-          logger.debug("{} size: {}B", entry.getKey(), format.storage(size, false));
+          logger.debug("{} size: {}", entry.getKey(), format.storage(size, false));
         }
       }
     }

@@ -1545,7 +1545,7 @@ public class Planetiler {
     String viewHint = output.format() == TileArchiveConfig.Format.PMTILES ?
       ". View it on https://pmtiles.io" : "";
     LogUtil.RESULT_LOGGER.atInfo()
-      .setMessage("Wrote {} ({}B, {} tiles){}")
+      .setMessage("Wrote {} ({}, {} tiles){}")
       .addArgument(this::outputName)
       .addArgument(() -> format.storage(output.size(), false))
       .addArgument(() -> format.integer(tilesWritten))
@@ -1687,7 +1687,7 @@ public class Planetiler {
       long total = all.stream().mapToLong(Long::longValue).sum();
       if (total > 0) {
         // the sizes arrive on download threads, which log as [download:source]
-        LogUtil.runInStage(null, () -> LOGGER.info("Total download size: {}B", FORMAT.storage(total)));
+        LogUtil.runInStage(null, () -> LOGGER.info("Total download size: {}", FORMAT.storage(total)));
       }
     });
   }
@@ -1786,7 +1786,7 @@ public class Planetiler {
         long bytes = sizes.stream().mapToLong(Long::longValue).sum();
         if (bytes > 0) {
           LogUtil.runInStage(name, () -> LOGGER.info(
-            "Downloading {} ({}B) from {} then processing", what, FORMAT.storage(bytes), host));
+            "Downloading {} ({}) from {} then processing", what, FORMAT.storage(bytes), host));
         }
         return bytes;
       });
