@@ -7,13 +7,14 @@ import com.onthegomap.planetiler.TestUtils;
 import com.onthegomap.planetiler.util.AnsiColors;
 import com.onthegomap.planetiler.util.Format;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 
 class SourceProgressLoggerTest {
   private static final String NL = System.lineSeparator();
-  private final Format format = Format.defaultInstance();
+  private final Format format = Format.forLocale(Locale.US);
   // counts get their values before they are set on a source, so every rate shows 0/s
   private final AtomicLong downloaded = new AtomicLong(50);
   private final AtomicBoolean downloadFinished = new AtomicBoolean();
@@ -48,8 +49,8 @@ class SourceProgressLoggerTest {
     var logger = logger(downloading("a"), reading("long_name"));
 
     assertEquals(lines("""
-      a         download: [   50  50%    0/s ]
-      long_name download:                      read: [    7  39%    0/s ] write: [    0    0/s ]"""),
+      a         download: [   50B  50%    0B/s ]
+      long_name download:                        read: [    7  39%    0/s ] write: [    0    0/s ]"""),
       TestUtils.withoutColors(logger.table()));
   }
 
@@ -60,7 +61,7 @@ class SourceProgressLoggerTest {
     logger.table();
     source.finish();
 
-    assertEquals("a read: [    7  39%    0/s ] write: [    0    0/s ]", logger.table());
+    assertEquals("a read: [    7  39%    0/s ] write: [    0    0/s ] " + AnsiColors.green("✓ done"), logger.table());
     assertEquals("", logger.table());
   }
 
@@ -74,7 +75,7 @@ class SourceProgressLoggerTest {
 
     assertEquals("a read: " + AnsiColors.green("[    7  39%    0/s ]") + " write: [    0    0/s ]", logger.table());
     workLeft.incBy(-1);
-    assertEquals("a read: [    7  39%    0/s ] write: [    0    0/s ]", logger.table());
+    assertEquals("a read: [    7  39%    0/s ] write: [    0    0/s ] " + AnsiColors.green("✓ done"), logger.table());
     assertEquals("", logger.table());
   }
 
@@ -85,7 +86,7 @@ class SourceProgressLoggerTest {
     downloadFinished.set(true);
 
     String table = TestUtils.withoutColors(logger.table());
-    assertTrue(table.startsWith("a download: [  100 100% "), table);
+    assertTrue(table.startsWith("a download: [  100B 100% "), table);
     assertEquals("", logger.table());
   }
 
@@ -94,7 +95,7 @@ class SourceProgressLoggerTest {
     var source = new SourceProgress("a");
     var logger = logger(source);
 
-    assertEquals(" read:", logger.cells());
+    assertEquals(" reading metadata...", logger.cells());
     source.setRead(read::get, 0).setTrackWritten();
     assertEquals(" read: [    7    -    0/s ] write: [    0    0/s ]", logger.cells());
   }
@@ -107,7 +108,20 @@ class SourceProgressLoggerTest {
     source.start();
     source.finish();
 
-    assertEquals("a read: [    7  39%    0/s ] write: [    0    0/s ]", logger.table());
+    assertEquals("a read: [    7  39%    0/s ] write: [    0    0/s ] " + AnsiColors.green("✓ done"), logger.table());
     assertEquals("", logger.table());
+  }
+
+  @Test
+  void testShowsDownloadedAndReadSourceAsDone() {
+    downloaded.set(100);
+    downloadFinished.set(true);
+    var source = downloading("a").setRead(read::get, 18).setTrackWritten();
+    var logger = logger(source);
+    source.start();
+    source.finish();
+
+    assertEquals("a download: [  100B 100%    0B/s ] read: [    7  39%    0/s ] write: [    0    0/s ] ✓ done",
+      TestUtils.withoutColors(logger.table()));
   }
 }

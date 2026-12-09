@@ -367,7 +367,7 @@ public class TilesetSummaryStatistics {
         .sorted(Comparator.comparingInt(this::minZoomWithData))
         .toList();
       int maxLayerLength = Math.max(9, layers.stream().mapToInt(String::length).max().orElse(0));
-      String cellFormat = "%1$5s";
+      String cellFormat = "%1$6s";
       String layerFormat = "%1$" + maxLayerLength + "s";
 
       builder.append(layerFormat.formatted(firstColumn));

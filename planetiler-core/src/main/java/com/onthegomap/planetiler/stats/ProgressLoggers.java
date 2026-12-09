@@ -168,12 +168,17 @@ public class ProgressLoggers {
       } catch (IOException _) {
         bytes = "-";
       }
-      return " " + padRight(bytes, 5);
+      return " " + padRight(bytes, 6);
     });
   }
 
+  /** Adds the disk usage of {@code longSupplier}, or blank space while it is 0. */
   public ProgressLoggers addFileSize(DiskBacked longSupplier) {
-    return add(() -> " " + padRight(format.storage(longSupplier.diskUsageBytes(), false), 5));
+    return add(() -> {
+      long bytes = longSupplier.diskUsageBytes();
+      // blank until something is written, padded to keep what follows lined up
+      return " " + padRight(bytes == 0 ? "" : format.storage(bytes, false), 6);
+    });
   }
 
   /** Adds the name and total of disk and memory usage of {@code thing}. */
@@ -185,7 +190,7 @@ public class ProgressLoggers {
   public <T extends DiskBacked & MemoryEstimator.HasEstimate> ProgressLoggers addFileSizeAndRam(String name, T thing) {
     return add(() -> {
       long bytes = thing.diskUsageBytes() + thing.estimateMemoryUsageBytes();
-      return " " + name + (name.isBlank() ? "" : ": ") + padRight(format.storage(bytes, false), 5);
+      return " " + name + (name.isBlank() ? "" : ": ") + padRight(format.storage(bytes, false), 6);
     });
   }
 

@@ -140,7 +140,7 @@ public class SourceFeatureProcessor<F extends SourceFeature> {
             String workerStage = LogUtil.getStage();
             var fetch = source.fetchWhileReading().join();
             String fetchMessage = fetch.bytes() == 0 ? null : "only data in bounds (" +
-              FORMAT.storage(fetch.bytes()) + "B) from " + fetch.host() + " while processing";
+              FORMAT.storage(fetch.bytes()) + ") from " + fetch.host() + " while processing";
             // While a source gets read, its logs show [source], not [stage:read].
             if (readTogether) {
               // sources read together start one by one as their data arrives

@@ -6,12 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.onthegomap.planetiler.TestUtils;
 import com.onthegomap.planetiler.util.AnsiColors;
 import com.onthegomap.planetiler.util.Format;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongToDoubleFunction;
 import org.junit.jupiter.api.Test;
 
 class RateCellTest {
-  private final Format format = Format.defaultInstance();
+  private final Format format = Format.forLocale(Locale.US);
   private final AtomicLong value = new AtomicLong();
 
   private RateCell cell(LongToDoubleFunction fractionDone, boolean color) {

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.onthegomap.planetiler.config.PlanetilerConfig;
 import com.onthegomap.planetiler.stats.Stats;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -159,5 +160,17 @@ class FeatureSortTest {
   void testReuseManifestMissingThrows() {
     var reused = new ExternalMergeSort(tmpDir, true, config, Stats.inMemory());
     assertThrows(Exception.class, () -> reused.initFromManifest(tmpDir.resolve("nonexistent.manifest")));
+  }
+
+  @Test
+  void testDiskUsageCountsBytesWrittenToOpenMmapChunk() throws IOException {
+    var sorter = newSorter(1, 1_000, false, true);
+    var writer = sorter.writerForThread();
+    writer.accept(newEntry(1));
+    writer.accept(newEntry(2));
+    // each entry is an 8 byte key, a 4 byte length and 2 bytes of data, the mapped file is 1,000 bytes until closed
+    assertEquals(28, sorter.diskUsageBytes());
+    writer.close();
+    assertEquals(28, sorter.diskUsageBytes());
   }
 }

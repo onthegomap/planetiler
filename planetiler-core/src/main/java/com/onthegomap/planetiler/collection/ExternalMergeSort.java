@@ -12,6 +12,7 @@ import com.onthegomap.planetiler.util.BinPack;
 import com.onthegomap.planetiler.util.ByteBufferUtil;
 import com.onthegomap.planetiler.util.CloseableConsumer;
 import com.onthegomap.planetiler.util.FileUtils;
+import com.onthegomap.planetiler.util.Format;
 import com.onthegomap.planetiler.worker.WorkerPipeline;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -35,12 +36,15 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import net.jcip.annotations.NotThreadSafe;
 import org.slf4j.Logger;
@@ -70,6 +74,7 @@ class ExternalMergeSort implements FeatureSort {
   private final int workers;
   private final AtomicLong features = new AtomicLong(0);
   private final List<Chunk> chunks = new CopyOnWriteArrayList<>();
+  private final Map<Path, IntSupplier> bytesWrittenToOpenMmapFiles = new ConcurrentHashMap<>();
   private final AtomicInteger chunkNum = new AtomicInteger(0);
   private final boolean compress;
   private final PlanetilerConfig config;
@@ -130,8 +135,11 @@ class ExternalMergeSort implements FeatureSort {
       if (reuseExisting) {
         LOGGER.debug("Reusing merge sort feature map directory at {}", dir);
       } else {
-        LOGGER.debug("Using merge sort feature map, chunk size={}mb max workers={}", chunkSizeLimit / 1_000_000,
-          workers);
+        LOGGER.atDebug()
+          .setMessage("Using merge sort feature map, chunk size={} max workers={}")
+          .addArgument(() -> Format.defaultInstance().storage(chunkSizeLimit))
+          .addArgument(workers)
+          .log();
         FileUtils.deleteDirectory(dir);
       }
       Files.createDirectories(dir);
@@ -156,7 +164,10 @@ class ExternalMergeSort implements FeatureSort {
 
   @Override
   public long diskUsageBytes() {
-    return FileUtils.directorySize(dir);
+    return FileUtils.directorySize(dir, file -> {
+      var bytesWritten = bytesWrittenToOpenMmapFiles.get(file);
+      return bytesWritten != null ? bytesWritten.getAsInt() : FileUtils.fileSize(file);
+    });
   }
 
   @Override
@@ -452,14 +463,19 @@ class ExternalMergeSort implements FeatureSort {
   /** Write features to the chunk file through a memory-mapped file. */
   private class WriterMmap implements Writer {
 
+    private final Path path;
     private final FileChannel channel;
     private final MappedByteBuffer buffer;
 
     WriterMmap(Path path) {
+      this.path = path;
+      // registered before mapping makes the file chunkSizeLimit long, so disk usage never counts that length
+      bytesWrittenToOpenMmapFiles.put(path, () -> 0);
       try {
         this.channel =
           FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.READ);
         this.buffer = channel.map(FileChannel.MapMode.READ_WRITE, 0, chunkSizeLimit);
+        bytesWrittenToOpenMmapFiles.put(path, buffer::position);
         if (madvise) {
           tryMadviseSequential(buffer);
         }
@@ -474,6 +490,7 @@ class ExternalMergeSort implements FeatureSort {
       ByteBufferUtil.free(buffer);
       channel.truncate(buffer.position());
       channel.close();
+      bytesWrittenToOpenMmapFiles.remove(path);
     }
 
 

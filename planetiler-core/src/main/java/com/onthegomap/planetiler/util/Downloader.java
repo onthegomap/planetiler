@@ -256,7 +256,7 @@ public class Downloader implements Closeable {
         resource.length.complete(file.length());
         String redirectInfo = file.url().equals(resource.url) ? "" : " (redirected to " + file.url() + ")";
         String resumeInfo =
-          resuming ? " (resuming, " + FORMAT.storage(missing) + "B of " + FORMAT.storage(file.length()) + "B left)" :
+          resuming ? " (resuming, " + FORMAT.storage(missing) + " of " + FORMAT.storage(file.length()) + " left)" :
             "";
         LOGGER.debug("Downloading {}{} to {}{}", resource.url, redirectInfo, output, resumeInfo);
         diskSpaceCheck.addDisk(output, missing, resource.id);
@@ -932,7 +932,7 @@ public class Downloader implements Closeable {
       String problem = problem("Downloading " + fileName, url, retries, cause);
       // a dropped connection is worth trying again from where it stopped, an unreachable or failing server isn't yet
       String next = bytesSaved > 0 && !isUnreachable(cause) && !(cause instanceof BadResponseException) ?
-        FORMAT.storage(bytesSaved) + "B saved, run again to continue." :
+        FORMAT.storage(bytesSaved) + " saved, run again to continue." :
         "Try again later, or download " + url + " manually to " + FileUtils.displayPath(output) + ".";
       return new RequestFailedException(url, retries, cause, problem + ". " + next);
     }
