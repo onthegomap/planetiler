@@ -62,6 +62,9 @@ public class MidpointSmoother extends GeometryTransformer implements GeometryPip
       } else {
         result.addPoint(coords.getX(last), coords.getY(last));
       }
+      if (result.size() == 1) {
+        return new MutableCoordinateSequence();
+      }
       coords = result;
     }
     return coords;
