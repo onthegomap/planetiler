@@ -1,15 +1,25 @@
 package com.onthegomap.planetiler.geo;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.onthegomap.planetiler.TestUtils;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.io.ParseException;
 import org.locationtech.jts.io.WKTReader;
 
 class MidpointSmootherTest {
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void testMidpointsCollapseToOneCoordinate(int iterations) throws ParseException {
+    double u = Math.nextUp(1.0);
+    var triangle = new WKTReader().read("POLYGON((1 1, %s 1, 1 %s, 1 1))".formatted(u, u));
+    assertTrue(new MidpointSmoother(0.5).setIters(iterations).apply(triangle).isEmpty());
+  }
 
   @ParameterizedTest
   @CsvSource(value = {
