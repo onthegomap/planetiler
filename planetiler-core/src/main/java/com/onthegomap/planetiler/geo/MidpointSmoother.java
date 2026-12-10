@@ -3,6 +3,7 @@ package com.onthegomap.planetiler.geo;
 import org.locationtech.jts.geom.CoordinateSequence;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.LinearRing;
+import org.locationtech.jts.geom.Polygon;
 import org.locationtech.jts.geom.util.GeometryTransformer;
 
 /**
@@ -38,6 +39,7 @@ public class MidpointSmoother extends GeometryTransformer implements GeometryPip
   @Override
   protected CoordinateSequence transformCoordinates(CoordinateSequence coords, Geometry parent) {
     boolean area = parent instanceof LinearRing;
+    int minSize = area ? 4 : 2;
     if (coords.size() <= 2) {
       return coords.copy();
     }
@@ -62,11 +64,17 @@ public class MidpointSmoother extends GeometryTransformer implements GeometryPip
       } else {
         result.addPoint(coords.getX(last), coords.getY(last));
       }
-      if (result.size() == 1) {
+      if (result.size() < minSize) {
         return new MutableCoordinateSequence();
       }
       coords = result;
     }
     return coords;
+  }
+
+  @Override
+  protected Geometry transformPolygon(Polygon geom, Geometry parent) {
+    Geometry result = super.transformPolygon(geom, parent);
+    return result instanceof Polygon ? result : factory.createPolygon();
   }
 }
