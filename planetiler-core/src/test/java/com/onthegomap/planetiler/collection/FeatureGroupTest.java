@@ -31,8 +31,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.ArgumentsProvider;
@@ -42,16 +42,15 @@ import org.locationtech.jts.geom.Geometry;
 
 class FeatureGroupTest {
 
-  private final FeatureSort sorter = FeatureSort.newInMemory();
   private final PlanetilerConfig config = PlanetilerConfig.defaults();
 
   private FeatureGroup features =
-    new FeatureGroup(sorter, TileOrder.TMS, new Profile.NullProfile(), config, Stats.inMemory());
+    FeatureGroup.newInMemoryFeatureGroup(TileOrder.TMS, new Profile.NullProfile(), config, Stats.inMemory());
   private CloseableConsumer<SortableFeature> featureWriter = features.writerForThread();
 
   @Test
   void testEmpty() {
-    sorter.sort();
+    features.prepare();
     assertFalse(features.iterator().hasNext());
   }
 
@@ -104,10 +103,12 @@ class FeatureGroupTest {
   }
 
 
-  private Map<Long, Map<String, List<Feature>>> getFeaturesParallel() {
+  private Map<Long, Map<String, List<Feature>>> getFeaturesInTwoTileRanges(long splitTile) {
     Map<Long, Map<String, List<Feature>>> map = new TreeMap<>();
-    var reader = features.parallelIterator(2);
-    for (FeatureGroup.TileFeatures tile : reader.result()) {
+    List<FeatureGroup.TileFeatures> tiles = new ArrayList<>();
+    features.tilesInRange(0, splitTile).forEach(tiles::add);
+    features.tilesInRange(splitTile, Long.MAX_VALUE).forEach(tiles::add);
+    for (FeatureGroup.TileFeatures tile : tiles) {
       for (var feature : VectorTile.decode(tile.getVectorTile().encode())) {
         map.computeIfAbsent(tile.tileCoord().encoded(), (i) -> new TreeMap<>())
           .computeIfAbsent(feature.layer(), l -> new ArrayList<>())
@@ -132,8 +133,8 @@ class FeatureGroupTest {
    * specific order first, then return the order of tied features in another tile.
    */
   private List<Map<String, Object>> featureOrderAfterEncodingKeysInOrder(String... keys) {
-    var sorter = FeatureSort.newInMemory();
-    var group = new FeatureGroup(sorter, TileOrder.TMS, new Profile.NullProfile(), config, Stats.inMemory());
+    var group =
+      FeatureGroup.newInMemoryFeatureGroup(TileOrder.TMS, new Profile.NullProfile(), config, Stats.inMemory());
     var encoder = group.newRenderedFeatureEncoder();
     try (var writer = group.writerForThread()) {
       for (String key : keys) {
@@ -150,7 +151,6 @@ class FeatureGroupTest {
     } catch (IOException e) {
       throw new IllegalStateException(e);
     }
-    sorter.sort();
     List<Map<String, Object>> result = new ArrayList<>();
     for (var tile : group) {
       if (tile.tileCoord().equals(TileCoord.ofXYZ(1, 1, 1))) {
@@ -169,7 +169,7 @@ class FeatureGroupTest {
     put(2, "layer", Map.of("a", 1.5d, "b", "string"), newPoint(5, 6));
     put(1, "layer", Map.of("a", 1, "b", 2L), newPoint(1, 2));
     put(1, "layer2", Map.of("c", 3d, "d", true), newPoint(3, 4));
-    sorter.sort();
+    features.prepare();
     assertEquals(new TreeMap<>(Map.of(
       1L, new TreeMap<>(Map.of(
         "layer", List.of(
@@ -193,13 +193,13 @@ class FeatureGroupTest {
   }
 
   @Test
-  void testShardedRead() {
+  void testReadTileRanges() {
     put(3, "layer3", Map.of("a", 1.5d, "b", "string"), newPoint(5, 6));
     put(3, "layer4", Map.of("a", 1.5d, "b", "string"), newPoint(5, 6));
     put(2, "layer", Map.of("a", 1.5d, "b", "string"), newPoint(5, 6));
     put(1, "layer", Map.of("a", 1, "b", 2L), newPoint(1, 2));
     put(1, "layer2", Map.of("c", 3d, "d", true), newPoint(3, 4));
-    sorter.sort();
+    features.prepare();
     assertEquals(new TreeMap<>(Map.of(
       1L, new TreeMap<>(Map.of(
         "layer", List.of(
@@ -219,7 +219,7 @@ class FeatureGroupTest {
         "layer4", List.of(
           new Feature(Map.of("a", 1.5d, "b", "string"), newPoint(5, 6))
         )
-      )))), getFeaturesParallel());
+      )))), getFeaturesInTwoTileRanges(2));
   }
 
   @Test
@@ -230,7 +230,7 @@ class FeatureGroupTest {
     putWithSortKey(
       1, "layer", Map.of("id", 2), newPoint(3, 4), 1
     );
-    sorter.sort();
+    features.prepare();
     assertEquals(new TreeMap<>(Map.of(
       1L, new TreeMap<>(Map.of(
         "layer", List.of(
@@ -253,7 +253,7 @@ class FeatureGroupTest {
     putWithGroup(
       1, "layer", Map.of("id", 1), newPoint(1, 2), 0, 1, 2
     );
-    sorter.sort();
+    features.prepare();
     assertEquals(new TreeMap<>(Map.of(
       1L, new TreeMap<>(Map.of(
         "layer", List.of(
@@ -277,7 +277,7 @@ class FeatureGroupTest {
     putWithGroup(
       1, "layer", Map.of("id", 2), newPoint(3, 4), 1, 1, 2
     );
-    sorter.sort();
+    features.prepare();
     assertEquals(new TreeMap<>(Map.of(
       1L, new TreeMap<>(Map.of(
         "layer", List.of(
@@ -301,7 +301,7 @@ class FeatureGroupTest {
     putWithGroup(
       1, "layer", Map.of("id", 2), newPoint(3, 4), 1, 1, 0
     );
-    sorter.sort();
+    features.prepare();
     assertEquals(new TreeMap<>(Map.of(
       1L, new TreeMap<>(Map.of(
         "layer", List.of(
@@ -315,7 +315,7 @@ class FeatureGroupTest {
 
   @Test
   void testProfileChangesGeometry() {
-    features = new FeatureGroup(sorter, TileOrder.TMS, new Profile.NullProfile() {
+    features = FeatureGroup.newInMemoryFeatureGroup(TileOrder.TMS, new Profile.NullProfile() {
       @Override
       public List<VectorTile.Feature> postProcessLayerFeatures(String layer, int zoom, List<VectorTile.Feature> items) {
         Collections.reverse(items);
@@ -332,7 +332,7 @@ class FeatureGroupTest {
     putWithGroup(
       1, "layer", Map.of("id", 2), newPoint(3, 4), 1, 1, 2
     );
-    sorter.sort();
+    features.prepare();
     assertEquals(Map.of(
       1L, Map.of(
         "layer", List.of(
@@ -345,7 +345,8 @@ class FeatureGroupTest {
 
   @Test
   void testHilbertOrdering() {
-    features = new FeatureGroup(sorter, TileOrder.HILBERT, new Profile.NullProfile() {}, config, Stats.inMemory());
+    features =
+      FeatureGroup.newInMemoryFeatureGroup(TileOrder.HILBERT, new Profile.NullProfile() {}, config, Stats.inMemory());
     featureWriter = features.writerForThread();
 
     // Hilbert tile IDs at zoom level 1:
@@ -384,7 +385,8 @@ class FeatureGroupTest {
 
   @Test
   void testTMSOrdering() {
-    features = new FeatureGroup(sorter, TileOrder.TMS, new Profile.NullProfile() {}, config, Stats.inMemory());
+    features =
+      FeatureGroup.newInMemoryFeatureGroup(TileOrder.TMS, new Profile.NullProfile() {}, config, Stats.inMemory());
     featureWriter = features.writerForThread();
 
     // TMS tile IDs at zoom level 1:
@@ -526,7 +528,7 @@ class FeatureGroupTest {
     // Put z16 first, then z0 — after sorting, z0 should come out first
     putTile(z16high, "layer", Map.of(), newPoint(1, 2));
     putTile(z0, "layer", Map.of(), newPoint(3, 4));
-    sorter.sort();
+    features.prepare();
 
     List<TileCoord> tileOrder = new ArrayList<>();
     for (var tile : features) {
@@ -551,7 +553,7 @@ class FeatureGroupTest {
   void testHasSameContents(String testName, boolean expectSame, PuTileArgs args0, PuTileArgs args1) {
     put(args0);
     put(args1);
-    sorter.sort();
+    features.prepare();
     var iter = features.iterator();
     var tile0 = iter.next();
     var tile1 = iter.next();
@@ -564,7 +566,7 @@ class FeatureGroupTest {
     throws IOException {
     put(args0);
     put(args1);
-    sorter.sort();
+    features.prepare();
     var iter = features.iterator();
     var tileHash0 = TileArchiveWriter.generateContentHash(
       Gzip.gzip(iter.next().getVectorTile().encode())
@@ -637,6 +639,7 @@ class FeatureGroupTest {
 
   @Test
   void testStringEncoderSaveLoad(@TempDir Path dir) {
+    var config = PlanetilerConfig.from(com.onthegomap.planetiler.config.Arguments.of("reuse_featuredb", "true"));
     var stringsPath = dir.resolve("strings");
     var manifestPath = dir.resolve("manifest");
     var featureDbDir = dir.resolve("feature.db");

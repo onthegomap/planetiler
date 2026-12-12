@@ -20,7 +20,6 @@ import com.onthegomap.planetiler.util.TileSizeStats;
 import com.onthegomap.planetiler.util.TileWeights;
 import com.onthegomap.planetiler.util.TilesetSummaryStatistics;
 import com.onthegomap.planetiler.worker.WorkQueue;
-import com.onthegomap.planetiler.worker.Worker;
 import com.onthegomap.planetiler.worker.WorkerPipeline;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -33,9 +32,10 @@ import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
@@ -50,8 +50,6 @@ import org.slf4j.LoggerFactory;
 public class TileArchiveWriter {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(TileArchiveWriter.class);
-  private static final long MAX_FEATURES_PER_BATCH = 10_000;
-  private static final long MAX_TILES_PER_BATCH = 1_000;
   private final Counter.Readable featuresProcessed;
   private final Supplier<TileEncoder> tileEncoderFactory;
   private final Counter memoizedTiles;
@@ -59,18 +57,18 @@ public class TileArchiveWriter {
   private final PlanetilerConfig config;
   private final Stats stats;
   private final Counter.Readable[] tilesByZoom;
-  private final Iterable<FeatureGroup.TileFeatures> inputTiles;
+  private final FeatureGroup features;
   private final AtomicReference<TileCoord> lastTileWritten = new AtomicReference<>();
   private final TileArchiveMetadata tileArchiveMetadata;
   private final TilesetSummaryStatistics tileStats;
   private final LayerAttrStats layerAttrStats = new LayerAttrStats();
 
-  private TileArchiveWriter(Iterable<FeatureGroup.TileFeatures> inputTiles, WriteableTileArchive archive,
+  private TileArchiveWriter(FeatureGroup features, WriteableTileArchive archive,
     PlanetilerConfig config, TileArchiveMetadata tileArchiveMetadata, Stats stats) {
     this.tileStats = new TilesetSummaryStatistics(
       TileWeights.readFromFile(config.tileWeights(), tile -> tile.z() <= config.maxzoom() &&
         config.bounds().tileExtents().test(tile)));
-    this.inputTiles = inputTiles;
+    this.features = features;
     this.archive = archive;
     this.config = config;
     this.tileArchiveMetadata = tileArchiveMetadata;
@@ -95,82 +93,63 @@ public class TileArchiveWriter {
   public static long writeOutput(FeatureGroup features, WriteableTileArchive output, DiskBacked fileSize,
     TileArchiveMetadata tileArchiveMetadata, Path layerStatsPath, PlanetilerConfig config, Stats stats) {
     var timer = stats.startStage("archive");
+    features.prepare();
+    int encodeThreads = config.threads();
+    var inFlight =
+      new InFlightByteThrottler(features.totalBytes(), features.tileRangeReadOverheadBytes(), encodeThreads);
+    long tileRangeBytes = inFlight.tileRangeBytes;
+    LOGGER.atDebug()
+      .setMessage("Reading {} of features from {} sorted runs in tile ranges of {}, {} in flight")
+      .addArgument(() -> Format.defaultInstance().storage(features.totalBytes()))
+      .addArgument(features::numRuns)
+      .addArgument(() -> Format.defaultInstance().storage(tileRangeBytes))
+      .addArgument(() -> Format.defaultInstance().storage(inFlight.capacity))
+      .log();
 
-    int chunksToRead = Math.max(1, features.chunksToRead());
-    int readThreads = Math.min(config.featureReadThreads(), chunksToRead);
-    int threads = config.threads();
-    int processThreads = threads < 8 ? threads : (threads - readThreads);
-    int tileWriteThreads = config.tileWriteThreads();
-
-    // when using more than 1 read thread: (N read threads) -> (1 merge thread) -> ...
-    // when using 1 read thread we just have: (1 read & merge thread) -> ...
-    Worker readWorker = null;
-    Iterable<FeatureGroup.TileFeatures> inputTiles;
-    String secondStageName;
-    if (readThreads == 1) {
-      secondStageName = "read";
-      inputTiles = features;
-    } else {
-      secondStageName = "merge";
-      var reader = features.parallelIterator(readThreads);
-      inputTiles = reader.result();
-      readWorker = reader.readWorker();
-    }
-
-    TileArchiveWriter writer = new TileArchiveWriter(inputTiles, output, config, tileArchiveMetadata, stats);
+    TileArchiveWriter writer = new TileArchiveWriter(features, output, config, tileArchiveMetadata, stats);
 
     var pipeline = WorkerPipeline.start("archive", stats);
 
-    // a larger tile queue size helps keep cores busy, but needs a lot of RAM
-    // 5k works fine with 100GB of RAM, so adjust the queue size down from there
-    // but no less than 100
-    int queueSize = Math.max(
-      100,
-      (int) (5_000d * ProcessInfo.getMaxMemoryBytes() / 100_000_000_000d)
-    );
-
     /*
-     * To emit tiles in order, fork the input queue and send features to both the encoder and writer. The writer
-     * waits on them to be encoded in the order they were received, and the encoder processes them in parallel.
-     * One batch might take a long time to process, so make the queues very big to avoid idle encoding CPUs.
-     *
-     * Note:
-     * In the future emitting tiles out order might be especially interesting when tileWriteThreads>1,
-     * since when multiple threads/files are included there's no order that needs to be preserved.
-     * So some of the restrictions could be lifted then.
+     * The dispatcher cuts the tiles into ranges and sends each range to both an encoder and the writer, which waits
+     * for each range to be encoded in the order it was dispatched, so tiles get written in order while the encoders
+     * work in parallel. The in-flight budget is the only limit on how far the encoders get ahead of the writer, so the
+     * queues are big enough to never fill up.
      */
+    int queueSize = 100_000;
     WorkQueue<TileBatch> writerQueue = new WorkQueue<>("archive_writer_queue", queueSize, 1, stats);
     WorkQueue<TileBatch> layerStatsQueue = new WorkQueue<>("archive_layerstats_queue", queueSize, 1, stats);
     WorkerPipeline<TileBatch> encodeBranch = pipeline
-      .<TileBatch>fromGenerator(secondStageName, next -> {
+      .<TileBatch>fromGenerator("dispatch", next -> {
         try (writerQueue; layerStatsQueue) {
           var writerEnqueuer = writerQueue.threadLocalWriter();
           var statsEnqueuer = layerStatsQueue.threadLocalWriter();
-          writer.readFeaturesAndBatch(batch -> {
+          features.forEachTileRange(tileRangeBytes, range -> {
+            inFlight.acquire(range.bytes());
+            var batch = new TileBatch(range, config.outputLayerStats() ? 2 : 1);
             next.accept(batch);
-            writerEnqueuer.accept(batch); // also send immediately to writer
+            writerEnqueuer.accept(batch);
             if (config.outputLayerStats()) {
               statsEnqueuer.accept(batch);
             }
           });
         }
-        // use only 1 thread since readFeaturesAndBatch needs to be single-threaded
-      }, 1)
-      .addBuffer("reader_queue", queueSize)
-      .sinkTo("encode", processThreads, writer::tileEncoderSink);
+      })
+      .addBuffer("tile_range_queue", queueSize)
+      .sinkTo("encode", encodeThreads, batches -> writer.tileEncoderSink(batches, inFlight));
 
     // ensure to initialize the archive BEFORE starting to write any tiles
     output.initialize();
 
     // the tile writer will wait on the result of each batch to ensure tiles are written in order
     WorkerPipeline<TileBatch> writeBranch = pipeline.readFromQueue(writerQueue)
-      .sinkTo("write", tileWriteThreads, writer::tileWriter);
+      .sinkTo("write", config.tileWriteThreads(), batches -> writer.tileWriter(batches, inFlight));
 
     WorkerPipeline<TileBatch> layerStatsBranch = null;
 
     if (config.outputLayerStats()) {
       layerStatsBranch = pipeline.readFromQueue(layerStatsQueue)
-        .sinkTo("stats", 1, tileStatsWriter(layerStatsPath));
+        .sinkTo("stats", 1, tileStatsWriter(layerStatsPath, inFlight));
     }
 
     var loggers = ProgressLoggers.create()
@@ -180,11 +159,8 @@ public class TileArchiveWriter {
       .addFileSize(fileSize)
       .newLine()
       .addProcessStats()
-      .newLine();
-    if (readWorker != null) {
-      loggers.addThreadPoolStats("read", readWorker);
-    }
-    loggers.addPipelineStats(encodeBranch)
+      .newLine()
+      .addPipelineStats(encodeBranch)
       .addPipelineStats(writeBranch);
     if (layerStatsBranch != null) {
       loggers.addPipelineStats(layerStatsBranch);
@@ -199,22 +175,109 @@ public class TileArchiveWriter {
       CompletableFuture.allOf(tileWritersFuture, layerStatsFuture).thenRun(writer::finishArchive);
 
     var doneFuture = joinFutures(tileWritersFuture, layerStatsFuture, encodeBranch.done(), archiveFinisher);
+    // If a step fails, let the dispatcher run to the end instead of hanging.
+    doneFuture.whenComplete((result, error) -> inFlight.stopLimiting());
     loggers.awaitAndLog(doneFuture, config.logInterval());
     writer.printTileStats();
     timer.stop();
     return writer.tilesEmitted();
   }
 
-  private static WorkerPipeline.SinkStep<TileBatch> tileStatsWriter(Path layerStatsPath) {
+  /**
+   * Picks the size of the tile ranges to encode, and throttles the ranges in flight to maximize throughput while
+   * staying within memory budget.
+   * <p>
+   * A range counts its bytes of features from when it is dispatched until it is encoded, then only the bytes of its
+   * encoded tiles until the tile writer (and the layer stats writer, if there is one) are done with them.
+   */
+  private static final class InFlightByteThrottler {
+
+    // Semaphore permits are ints, so count KiB to allow budgets over 2 GB.
+    private static final int BYTES_PER_PERMIT = 1024;
+
+    private final long tileRangeBytes;
+    private final long capacity;
+    private final int capacityPermits;
+    private final Semaphore permits;
+    private volatile boolean limiting = true;
+
+    private InFlightByteThrottler(long totalBytes, long tileRangeReadOverheadBytes, int encodeThreads) {
+      // Target each encoder getting about 50 ranges to balance the load...
+      long targetRangeBytes = totalBytes / (encodeThreads * 50L);
+      // cap at 64MB since anything bigger only adds memory for encoded tiles waiting to be written.
+      targetRangeBytes = Math.min(targetRangeBytes, 64_000_000);
+      // but no smaller than what each range read costs anyway to avoid wasting read bytes
+      tileRangeBytes = Math.max(targetRangeBytes, tileRangeReadOverheadBytes);
+
+      // Target a big enough limit to keep all workers busy, guess that a slow range takes ~16x longer than average
+      long targetCapacity = 16L * encodeThreads * tileRangeBytes;
+      // but cap at 1/4 available memory
+      targetCapacity = Math.min(targetCapacity, ProcessInfo.getMaxMemoryBytes() / 4);
+      capacity = Math.max(targetCapacity, 2 * tileRangeBytes);
+
+      // Leaves room for stopLimiting to add a whole budget's worth of permits without overflowing.
+      capacityPermits = (int) Math.min(Math.ceilDiv(capacity, BYTES_PER_PERMIT), Integer.MAX_VALUE / 2);
+      permits = new Semaphore(capacityPermits);
+    }
+
+    // A range bigger than the whole budget still gets dispatched once nothing else is in flight.
+    private int permitsFor(long bytes) {
+      return (int) Math.min(Math.ceilDiv(bytes, BYTES_PER_PERMIT), capacityPermits);
+    }
+
+    void acquire(long bytes) {
+      if (limiting) {
+        try {
+          permits.acquire(permitsFor(bytes));
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException(e);
+        }
+      }
+    }
+
+    void encoded(long rangeBytes, long encodedBytes) {
+      release(permitsFor(rangeBytes) - permitsHeldWhileEncoded(rangeBytes, encodedBytes));
+    }
+
+    void doneReading(long rangeBytes, long encodedBytes) {
+      release(permitsHeldWhileEncoded(rangeBytes, encodedBytes));
+    }
+
+    /*
+     * Encoded tiles are much smaller than the features they come from, so giving the rest of the range's budget back
+     * once it's encoded lets the other encoders keep going while the writer waits on a slow range.
+     */
+    private int permitsHeldWhileEncoded(long rangeBytes, long encodedBytes) {
+      return Math.min(permitsFor(rangeBytes), permitsFor(encodedBytes));
+    }
+
+    private void release(int numPermits) {
+      if (limiting) {
+        permits.release(numPermits);
+      }
+    }
+
+    /** Lets every later {@link #acquire} return right away, including one that is waiting now. */
+    void stopLimiting() {
+      limiting = false;
+      // also unblock anything that's currently waiting
+      permits.release(capacityPermits);
+    }
+  }
+
+  private static WorkerPipeline.SinkStep<TileBatch> tileStatsWriter(Path layerStatsPath,
+    InFlightByteThrottler inFlight) {
     return prev -> {
       try (var statsWriter = TileSizeStats.newWriter(layerStatsPath)) {
         statsWriter.write(TileSizeStats.headerRow());
         for (var batch : prev) {
-          for (var encodedTile : batch.out().get()) {
+          for (var encodedTile : batch.out().get().tiles()) {
             for (var line : encodedTile.layerStats()) {
               statsWriter.write(line);
             }
           }
+          batch.doneReading(inFlight);
         }
       }
     };
@@ -236,42 +299,14 @@ public class TileArchiveWriter {
     return "last tile: " + blurb;
   }
 
-  private void readFeaturesAndBatch(Consumer<TileBatch> next) {
-    int currentZoom = Integer.MIN_VALUE;
-    TileBatch batch = new TileBatch();
-    long featuresInThisBatch = 0;
-    long tilesInThisBatch = 0;
-    for (var feature : inputTiles) {
-      int z = feature.tileCoord().z();
-      if (z != currentZoom) {
-        LOGGER.trace("Starting z{}", z);
-        currentZoom = z;
-      }
-      long thisTileFeatures = feature.getNumFeaturesToEmit();
-      if (tilesInThisBatch > 0 &&
-        (tilesInThisBatch >= MAX_TILES_PER_BATCH ||
-          ((featuresInThisBatch + thisTileFeatures) > MAX_FEATURES_PER_BATCH))) {
-        next.accept(batch);
-        batch = new TileBatch();
-        featuresInThisBatch = 0;
-        tilesInThisBatch = 0;
-      }
-      featuresInThisBatch += thisTileFeatures;
-      tilesInThisBatch++;
-      batch.in.add(feature);
-    }
-    if (!batch.in.isEmpty()) {
-      next.accept(batch);
-    }
-  }
-
-  private void tileEncoderSink(Iterable<TileBatch> prev) throws IOException {
+  private void tileEncoderSink(Iterable<TileBatch> prev, InFlightByteThrottler inFlight) throws IOException {
     try (var tileEncoder = tileEncoderFactory.get()) {
-      encodeTiles(prev, tileEncoder);
+      encodeTiles(prev, tileEncoder, inFlight);
     }
   }
 
-  private void encodeTiles(Iterable<TileBatch> prev, TileEncoder tileEncoder) throws IOException {
+  private void encodeTiles(Iterable<TileBatch> prev, TileEncoder tileEncoder, InFlightByteThrottler inFlight)
+    throws IOException {
     /*
      * To optimize emitting many identical consecutive tiles (like large ocean areas), memoize output to avoid
      * recomputing if the input hasn't changed.
@@ -287,79 +322,91 @@ public class TileArchiveWriter {
     var tileStatsUpdater = tileStats.threadLocalUpdater();
     var layerAttrStatsUpdater = layerAttrStats.handlerForThread();
     for (TileBatch batch : prev) {
-      List<TileEncodingResult> result = new ArrayList<>(batch.size());
-      FeatureGroup.TileFeatures last = null;
-      // each batch contains tile ordered by tile-order ID ascending
-      for (int i = 0; i < batch.in.size(); i++) {
-        FeatureGroup.TileFeatures tileFeatures = batch.in.get(i);
-        featuresProcessed.incBy(tileFeatures.getNumFeaturesProcessed());
-        byte[] bytes, encoded;
-        List<TileSizeStats.LayerStats> layerStats;
-        Long tileDataHash;
-        if (tileFeatures.producesSameOutputAs(last)) {
-          bytes = lastBytes;
-          encoded = lastEncoded;
-          tileDataHash = lastTileDataHash;
-          layerStats = lastLayerStats;
-          memoizedTiles.inc();
-        } else {
-          VectorTile tile = tileFeatures.getVectorTile(layerAttrStatsUpdater);
-          if (tile.isEmpty()) {
-            continue;
-          } else if ((skipFilled && (lastIsFill = tile.containsOnlyFills()))) {
-            encoded = null;
-            layerStats = null;
-            bytes = null;
+      try {
+        List<TileEncodingResult> result = new ArrayList<>();
+        long encodedBytes = 0;
+        FeatureGroup.TileFeatures last = null;
+        var range = batch.range;
+        for (FeatureGroup.TileFeatures tileFeatures : features.tilesInRange(range.startTile(), range.endTile())) {
+          featuresProcessed.incBy(tileFeatures.getNumFeaturesProcessed());
+          byte[] bytes;
+          byte[] encoded;
+          List<TileSizeStats.LayerStats> layerStats;
+          Long tileDataHash;
+          if (tileFeatures.producesSameOutputAs(last)) {
+            bytes = lastBytes;
+            encoded = lastEncoded;
+            tileDataHash = lastTileDataHash;
+            layerStats = lastLayerStats;
+            memoizedTiles.inc();
           } else {
-            var encodedTile = tileEncoder.encode(tile, includeIds);
-            encoded = encodedTile.bytes();
-            layerStats = encodedTile.layerStats();
-            bytes = switch (config.tileCompression()) {
-              case GZIP -> gzip(encoded);
-              case NONE -> encoded;
-              case UNKNOWN -> throw new IllegalArgumentException("cannot compress \"UNKNOWN\"");
-            };
-            if (encoded.length > config.tileWarningSizeBytes()) {
-              LOGGER.warn("{} {}kb uncompressed",
+            VectorTile tile = tileFeatures.getVectorTile(layerAttrStatsUpdater);
+            if (tile.isEmpty()) {
+              continue;
+            } else if ((skipFilled && (lastIsFill = tile.containsOnlyFills()))) {
+              encoded = null;
+              layerStats = null;
+              bytes = null;
+            } else {
+              var encodedTile = tileEncoder.encode(tile, includeIds);
+              encoded = encodedTile.bytes();
+              layerStats = encodedTile.layerStats();
+              bytes = switch (config.tileCompression()) {
+                case GZIP -> gzip(encoded);
+                case NONE -> encoded;
+                case UNKNOWN -> throw new IllegalArgumentException("cannot compress \"UNKNOWN\"");
+              };
+              if (encoded.length > config.tileWarningSizeBytes()) {
+                LOGGER.warn("{} {}kb uncompressed",
+                  tileFeatures.tileCoord(),
+                  encoded.length / 1024);
+              }
+            }
+            lastLayerStats = layerStats;
+            lastEncoded = encoded;
+            lastBytes = bytes;
+            last = tileFeatures;
+            if (archive.deduplicates() && tile.likelyToBeDuplicated() && bytes != null) {
+              tileDataHash = generateContentHash(bytes);
+            } else {
+              tileDataHash = null;
+            }
+            lastTileDataHash = tileDataHash;
+          }
+          if (!(skipFilled && lastIsFill) && bytes != null) {
+            tileStatsUpdater.recordTile(tileFeatures.tileCoord(), bytes.length, layerStats);
+            List<String> layerStatsRows = config.outputLayerStats() ?
+              layerStatsSerializer.formatOutputRows(tileFeatures.tileCoord(), bytes.length, layerStats) :
+              List.of();
+            result.add(
+              new TileEncodingResult(
                 tileFeatures.tileCoord(),
-                encoded.length / 1024);
+                bytes,
+                encoded.length,
+                tileDataHash == null ? OptionalLong.empty() : OptionalLong.of(tileDataHash),
+                layerStatsRows
+              )
+            );
+            encodedBytes += bytes.length;
+            for (String row : layerStatsRows) {
+              encodedBytes += row.length();
             }
           }
-          lastLayerStats = layerStats;
-          lastEncoded = encoded;
-          lastBytes = bytes;
-          last = tileFeatures;
-          if (archive.deduplicates() && tile.likelyToBeDuplicated() && bytes != null) {
-            tileDataHash = generateContentHash(bytes);
-          } else {
-            tileDataHash = null;
-          }
-          lastTileDataHash = tileDataHash;
         }
-        if (!(skipFilled && lastIsFill) && bytes != null) {
-          tileStatsUpdater.recordTile(tileFeatures.tileCoord(), bytes.length, layerStats);
-          List<String> layerStatsRows = config.outputLayerStats() ?
-            layerStatsSerializer.formatOutputRows(tileFeatures.tileCoord(), bytes.length, layerStats) :
-            List.of();
-          result.add(
-            new TileEncodingResult(
-              tileFeatures.tileCoord(),
-              bytes,
-              encoded.length,
-              tileDataHash == null ? OptionalLong.empty() : OptionalLong.of(tileDataHash),
-              layerStatsRows
-            )
-          );
-        }
+        inFlight.encoded(range.bytes(), encodedBytes);
+        // hand result off to writer
+        batch.out.complete(new EncodedTiles(result, encodedBytes));
+      } catch (Throwable e) {
+        batch.out.completeExceptionally(e);
+        throw e;
       }
-      // hand result off to writer
-      batch.out.complete(result);
     }
   }
 
   private final AtomicBoolean firstTileWriterTracker = new AtomicBoolean(true);
 
-  private void tileWriter(Iterable<TileBatch> tileBatches) throws ExecutionException, InterruptedException {
+  private void tileWriter(Iterable<TileBatch> tileBatches, InFlightByteThrottler inFlight)
+    throws ExecutionException, InterruptedException {
 
     final boolean firstTileWriter = firstTileWriterTracker.compareAndExchange(true, false);
 
@@ -373,7 +420,7 @@ public class TileArchiveWriter {
     int currentZ = Integer.MIN_VALUE;
     try (var tileWriter = archive.newTileWriter()) {
       for (TileBatch batch : tileBatches) {
-        for (var encodedTile : batch.out.get()) {
+        for (var encodedTile : batch.out.get().tiles()) {
           TileCoord tileCoord = encodedTile.coord();
           assert lastTile == null ||
             order.encode(tileCoord) > order.encode(lastTile) : "Tiles out of order %s before %s"
@@ -400,6 +447,7 @@ public class TileArchiveWriter {
           tilesByZoom[z].inc();
         }
         lastTileWritten.set(lastTile);
+        batch.doneReading(inFlight);
       }
       tileWriter.printStats();
     }
@@ -434,30 +482,30 @@ public class TileArchiveWriter {
   }
 
   /**
-   * Container for a batch of tiles to be processed together in the encoder and writer threads.
+   * A range of tiles for an encoder thread to encode, and the future it completes to hand the encoded tiles to the
+   * writer thread (and the layer stats writer).
    * <p>
-   * The cost of encoding a tile may vary dramatically by its size (depending on the profile) so batches are sized
-   * dynamically to put as little as 1 large tile, or as many as 10,000 small tiles in a batch to keep encoding threads
-   * busy.
-   *
-   * @param in  the tile data to encode
-   * @param out the future that encoder thread completes to hand finished tile off to writer thread
+   * Ranges hold about the same bytes of features, so a range may have a single large tile, or many thousands of small
+   * ones, which keeps the encoders evenly busy.
    */
   private record TileBatch(
-    List<FeatureGroup.TileFeatures> in,
-    CompletableFuture<List<TileEncodingResult>> out
+    FeatureGroup.TileRange range,
+    CompletableFuture<EncodedTiles> out,
+    AtomicInteger readersLeft
   ) {
 
-    TileBatch() {
-      this(new ArrayList<>(), new CompletableFuture<>());
+    TileBatch(FeatureGroup.TileRange range, int readers) {
+      this(range, new CompletableFuture<>(), new AtomicInteger(readers));
     }
 
-    public int size() {
-      return in.size();
-    }
-
-    public boolean isEmpty() {
-      return in.isEmpty();
+    /** Called by each reader of the encoded tiles once it's done with them, so the last one frees their budget. */
+    void doneReading(InFlightByteThrottler inFlight) {
+      if (readersLeft.decrementAndGet() == 0) {
+        inFlight.doneReading(range.bytes(), out.join().bytes());
+      }
     }
   }
+
+  /** The tiles encoded from one range, and how many bytes they hold. */
+  private record EncodedTiles(List<TileEncodingResult> tiles, long bytes) {}
 }

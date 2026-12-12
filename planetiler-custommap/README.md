@@ -151,17 +151,14 @@ to regenerate:
 cat planetiler-custommap/planetiler.schema.json | jq -r '.properties.args.properties | to_entries[] | "- `" + .key + "` - " + .value.description' | pbcopy
 -->
 - `threads` - Default number of threads to use.
-- `write_threads` - Default number of threads to use when writing temp features
 - `process_threads` - Default number of threads to use when processing input features
-- `feature_read_threads` - Default number of threads to use when reading features at tile write time
 - `minzoom` - Minimum tile zoom level to emit
 - `maxzoom` - Maximum tile zoom level to emit
 - `render_maxzoom` - Maximum rendering zoom level up to
 - `force` - Overwriting output file and ignore warnings
 - `compress_temp` - Gzip temporary feature storage (uses more CPU, but less disk space)
-- `mmap_temp` - Use memory-mapped IO for temp feature files
-- `sort_max_readers` - Maximum number of concurrent read threads to use when sorting chunks
-- `sort_max_writers` - Maximum number of concurrent write threads to use when sorting chunks
+- `features_in_memory` - Hold all rendered features in memory instead of temp files (needs a heap bigger than the features)
+- `sort_max_writers` - Maximum number of threads writing temp feature files at the same time, unless parallel_tmp_io is set
 - `nodemap_type` - Type of node location map
 - `nodemap_storage` - Storage for node location map
 - `nodemap_madvise` - Use linux madvise(random) for node locations
