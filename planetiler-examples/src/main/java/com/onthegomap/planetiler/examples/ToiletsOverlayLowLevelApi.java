@@ -71,7 +71,7 @@ public class ToiletsOverlayLowLevelApi {
      * sorts them by a key that includes the tile ID in it, then FeatureGroup merges the sorted features
      * from every thread back together, batching all consecutive features in the same tile together.
      *
-     * The disk-backed one keeps features in memory while they fit and writes the rest to temp files,
+     * The disk-backed one writes them to temp files (or holds them all in memory with --features-in-memory),
      * so it works for more data than fits in memory.
      */
     FeatureGroup featureGroup = FeatureGroup.newDiskBackedFeatureGroup(

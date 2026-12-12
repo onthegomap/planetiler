@@ -1,8 +1,7 @@
 @startuml
-!includeurl https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/ce5a3ea16aee1b07487f9960633057d102b626a6/C4_Container.puml
-skinparam WrapWidth 80
+!include <C4/C4_Container>
 skinparam ranksep 10
-skinparam dpi 200
+skinparam dpi 180
 
 LAYOUT_LANDSCAPE()
 HIDE_STEREOTYPE()
@@ -28,7 +27,8 @@ Boundary(input, "**1) Process Input Files**") {
       osm1r -[hidden]> osm1w
       osm1w -[hidden]> osm1n
     }
-    BiRel_Up(osm1r, profile2, " ")
+    ' same column as pass 1 relations, anchored to relation info so it sits below them
+    osm1r <-left-> profile2
     SystemDb(osmnl, "Node locations")
     SystemDb(osmmem, "Relation Members")
     SystemDb(osmmp, "Multipolygon geometries")
@@ -50,55 +50,57 @@ Boundary(input, "**1) Process Input Files**") {
     Rel(osmrl, osm2w, " ")
     Rel_Left(osm2w, osmmp, " ")
     Rel(osmmp, osm2r, " ")
+    profile2 -[hidden]down-> osmrl
   }
 
   Boundary(workers, "Process Workers", "1 per core") {
     System(profile, "Profile")
     System(render, "Render Vector Tile Features")
+    System(sorters, "Stage and sort\nruns of feature")
   }
 
   ' slicing diagram
   rectangle "<$slicing{scale=0.5}>" as slicing <<diagram>>
   slicing -[hidden]> render
 
-  System(writer, "Writer")
-
   Rel(sr, profile, " ")
+  ' simple sources top right of OSM so their arrow to the workers doesn't cross the OSM box
+  osmnl -[hidden]down-> sr
   Rel(osm2n, profile, " ")
   Rel(osm2w, profile, " ")
   Rel(osm2r, profile, " ")
 
   Rel(profile, render, " ")
-  Rel(render, writer, " ")
+  Rel(render, sorters, " ")
 }
 
-Boundary(sort, "**2) Sort Features**") {
-    SystemDb(fc1, "Chunk")
-    SystemDb(fc2, "Chunk")
-    SystemDb(fc3, "Chunk")
+AddBoundaryTag("no_border", $borderColor="transparent")
+' title only, no dashed box, since the staging and sorting happens in the process workers
+Boundary(sort, "**2) Sort Features**", $tags="no_border") {
+    SystemDb(fc1, "Sorted run")
+    SystemDb(fc2, "Sorted run")
+    SystemDb(fc3, "Sorted run")
     ' enforce ordering
     fc1 -[hidden]> fc2
     fc2 -[hidden]> fc3
-    System(sorters, "Sort Workers\n1 per core")
-    BiRel_Up(fc3, sorters, " ")
 }
 
-Rel(writer, fc1, " ")
-Rel(writer, fc2, " ")
-Rel(writer, fc3, " ")
+Rel(sorters, fc1, " ")
+Rel(sorters, fc2, " ")
+Rel(sorters, fc3, " ")
 
 Boundary(mbtiles, "**3) Emit Vector Tiles**") {
-    System(mbtread, "Read Features\nand group into tiles")
-    System(mbtprocess, "Encode & gzip\n1 worker per core")
-    System(mbtwriter, "Batched Writer")
+    System(dispatch, "Merge\nsorted runs")
+    System(mbtprocess, "Encode & gzip", "1 worker per core")
+    System(mbtwriter, "Writer", "(in order)")
 }
 
-SystemDb(mbtilesdb, "MBTiles", "x,y,z,data")
+SystemDb(mbtilesdb, "Archive", "MBTiles, PMTiles, ...")
 
-Rel(fc1, mbtread, " ")
-Rel(fc2, mbtread, " ")
-Rel(fc3, mbtread, " ")
-Rel(mbtread, mbtprocess, " ")
+Rel(fc1, dispatch, " ")
+Rel(fc2, dispatch, " ")
+Rel(fc3, dispatch, " ")
+Rel(dispatch, mbtprocess, " ")
 Rel(mbtprocess, mbtwriter, " ")
 Rel(mbtwriter, mbtilesdb, " ")
 
