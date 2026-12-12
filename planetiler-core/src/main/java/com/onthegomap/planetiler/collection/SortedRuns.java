@@ -130,7 +130,6 @@ final class SortedRuns implements DiskBacked, MemoryEstimator.HasEstimate {
     // Writers keep their staging memory for the next run, so keep it small: all of them together hold about 1/16 of the
     // heap. Memory the JVM holds comes out of the page cache that memory-mapped node locations rely on, and a bigger
     // heap makes G1 keep more of it committed.
-    // review: robustness: run count scales as 16 x writers x total / heap and every FileRun is its own mapping; Linux's default vm.max_map_count is 65530, so e.g. planet (270 GB) with 128 threads at -Xmx8g (~69k runs) fails in openForReading with "Map failed". Consider a floor on run size relative to the expected total, or a run-count check.
     long maxRunBytes =
       Math.clamp(ProcessInfo.getMaxMemoryBytes() / 16 / Math.max(1, writers), 1_000_000, 1_000_000_000);
     return new SortedRuns(dir, compress, keepOnDisk, maxRunBytes, maxFileWriters);
@@ -464,7 +463,6 @@ final class SortedRuns implements DiskBacked, MemoryEstimator.HasEstimate {
 
     private final Run run;
     private final long endTile;
-    // review: memory: with --compress_temp every cursor keeps its own ~16 KB+ uncompressed + compressed arrays, and a range opens a cursor per run, so live buffers ~= runs x encoders x ~24 KB; runs = 16 x threads x total / heap (create()), e.g. planet 270 GB, 64 threads, -Xmx32g: ~8.6k runs x 64 x 24 KB ~= 13 GB on top of the heap/4 in-flight budget. Unmeasured on the planet; at least share the compressed scratch per iterator.
     private final SpanBuffer buffer = new SpanBuffer();
     private int span;
     private MemorySegment records;
