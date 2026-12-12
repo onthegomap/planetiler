@@ -639,13 +639,13 @@ class FeatureGroupTest {
 
   @Test
   void testStringEncoderSaveLoad(@TempDir Path dir) {
-    var config = PlanetilerConfig.from(com.onthegomap.planetiler.config.Arguments.of("reuse_featuredb", "true"));
+    var reuseConfig = PlanetilerConfig.from(com.onthegomap.planetiler.config.Arguments.of("reuse_featuredb", "true"));
     var stringsPath = dir.resolve("strings");
     var manifestPath = dir.resolve("manifest");
     var featureDbDir = dir.resolve("feature.db");
 
     var diskFeatures = FeatureGroup.newDiskBackedFeatureGroup(TileOrder.TMS, featureDbDir,
-      new Profile.NullProfile(), config, Stats.inMemory());
+      new Profile.NullProfile(), reuseConfig, Stats.inMemory());
     var writer = diskFeatures.writerForThread();
 
     var feature = new RenderedFeature(
@@ -661,7 +661,7 @@ class FeatureGroupTest {
 
     // read back from disk using reuse mode
     var reused = FeatureGroup.newDiskBackedFeatureGroup(TileOrder.TMS, featureDbDir,
-      new Profile.NullProfile(), config, Stats.inMemory(), true);
+      new Profile.NullProfile(), reuseConfig, Stats.inMemory(), true);
     reused.loadStringEncoders(stringsPath);
     reused.initFromManifest(manifestPath);
 

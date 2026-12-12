@@ -396,7 +396,7 @@ public class TileArchiveWriter {
         inFlight.encoded(range.bytes(), encodedBytes);
         // hand result off to writer
         batch.out.complete(new EncodedTiles(result, encodedBytes));
-      } catch (Throwable e) {
+      } catch (Throwable e) { // NOSONAR - re-thrown
         batch.out.completeExceptionally(e);
         throw e;
       }
