@@ -6,6 +6,8 @@ import com.sun.management.GcInfo;
 import java.lang.management.BufferPoolMXBean;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryPoolMXBean;
+import java.lang.management.MemoryType;
 import java.lang.management.OperatingSystemMXBean;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
@@ -15,6 +17,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
@@ -34,6 +37,10 @@ public class ProcessInfo {
 
   // listen on GC events to track memory pool sizes after each GC
   private static final AtomicReference<Map<String, Long>> postGcMemoryUsage = new AtomicReference<>(Map.of());
+  private static final Set<String> HEAP_POOLS = ManagementFactory.getMemoryPoolMXBeans().stream()
+    .filter(pool -> pool.getType() == MemoryType.HEAP)
+    .map(MemoryPoolMXBean::getName)
+    .collect(Collectors.toUnmodifiableSet());
 
   static {
     for (GarbageCollectorMXBean garbageCollectorMXBean : ManagementFactory.getGarbageCollectorMXBeans()) {
@@ -87,13 +94,13 @@ public class ProcessInfo {
       return resultClazz.cast(method.invoke(obj));
     } catch (IllegalAccessException _) {
       // Expected, the declaring class or interface might not be public.
-    } catch (ClassCastException _) {
+    } catch ( ClassCastException _) {
       return null;
     }
 
     // Iterate over all implemented/extended interfaces and attempt invoking the method with the
     // same name and parameters on each.
-    for (Class<?> clazz : method.getDeclaringClass().getInterfaces()) {
+    for ( Class<?> clazz : method.getDeclaringClass().getInterfaces()) {
       try {
         Method interfaceMethod = clazz.getMethod(method.getName(), method.getParameterTypes());
         T result = callGetter(interfaceMethod, obj, resultClazz);
@@ -157,7 +164,9 @@ public class ProcessInfo {
       System.getProperty("os.arch"));
   }
 
-  /** Returns {@code true} if the JVM uses or trains an AOT cache ({@code -XX:AOTCache} or {@code -XX:AOTCacheOutput}). */
+  /**
+   * Returns {@code true} if the JVM uses or trains an AOT cache ({@code -XX:AOTCache} or {@code -XX:AOTCacheOutput}).
+   */
   public static boolean usesAotCache() {
     return ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
       .anyMatch(arg -> arg.startsWith("-XX:AOTCache"));
@@ -236,14 +245,19 @@ public class ProcessInfo {
     return postGcMemoryUsage.get();
   }
 
-  /** Returns the total memory usage in bytes after last GC, or empty if no GC has occurred yet. */
+  /** Returns the heap memory in use in bytes after the last GC, or empty if no GC has occurred yet. */
   public static OptionalLong getMemoryUsageAfterLastGC() {
     var lastGcPoolSizes = postGcMemoryUsage.get();
     if (lastGcPoolSizes.isEmpty()) {
       return OptionalLong.empty();
-    } else {
-      return OptionalLong.of(lastGcPoolSizes.values().stream().mapToLong(l -> l).sum());
     }
+    long heapUsage = 0;
+    for (var pool : lastGcPoolSizes.entrySet()) {
+      if (HEAP_POOLS.contains(pool.getKey())) {
+        heapUsage += pool.getValue();
+      }
+    }
+    return OptionalLong.of(heapUsage);
   }
 
   /** Returns a map from thread ID to stats about that thread for every thread that has run, even completed ones. */

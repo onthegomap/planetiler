@@ -67,14 +67,12 @@ public class ToiletsOverlayLowLevelApi {
     Files.createDirectories(tmpDir);
 
     /*
-     * Set up the FeatureGroup utility that groups features by tile. To group features by tile,
-     * FeatureSort first sorts them by a key that includes the tile ID in it, then FeatureGroup
-     * reads features in order, batching all consecutive features in the same tile together.
+     * Set up the FeatureGroup utility that groups features by tile. Each thread that writes features
+     * sorts them by a key that includes the tile ID in it, then FeatureGroup merges the sorted features
+     * from every thread back together, batching all consecutive features in the same tile together.
      *
-     * Most applications should use external merge sort which writes features to disk, sorts
-     * chunks from disk in parallel, and iterates through the sorted chunks to efficiently
-     * sort more data than fits in memory - but if you have a lot of RAM there is FeatureSort.inMemory
-     * option too.
+     * The disk-backed one writes them to temp files (or holds them all in memory with --features-in-memory),
+     * so it works for more data than fits in memory.
      */
     FeatureGroup featureGroup = FeatureGroup.newDiskBackedFeatureGroup(
       TileOrder.TMS,
@@ -109,7 +107,7 @@ public class ToiletsOverlayLowLevelApi {
       profile.release();
     }
 
-    // sort the features that were written to disk to prepare for grouping them into tiles
+    // make the features that were written readable, grouped into tiles
     featureGroup.prepare();
 
     // then process rendered features, grouped by tile, encoding them into binary vector tile format

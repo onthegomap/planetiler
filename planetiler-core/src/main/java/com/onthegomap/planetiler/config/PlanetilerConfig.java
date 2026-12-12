@@ -27,9 +27,7 @@ public record PlanetilerConfig(
   Arguments arguments,
   Bounds bounds,
   int threads,
-  int featureWriteThreads,
   int featureProcessThreads,
-  int featureReadThreads,
   int tileWriteThreads,
   Duration logInterval,
   int minzoom,
@@ -38,8 +36,7 @@ public record PlanetilerConfig(
   boolean force,
   boolean append,
   boolean compressTempStorage,
-  boolean mmapTempStorage,
-  int sortMaxReaders,
+  boolean featuresInMemory,
   int sortMaxWriters,
   String nodeMapType,
   String nodeMapStorage,
@@ -161,15 +158,15 @@ public record PlanetilerConfig(
       "use unlimited parallelism reading/writing temp files (ie. if using tmpfs or ramfs for temp storage)",
       false);
     int threads = processing.threads();
-    int featureWriteThreads = processingAdvanced.getInteger(
-      "write_threads",
-      "number of threads to use when writing temp features",
-      // defaults: <48 cpus=1 writer, 48-80=2 writers, 80-112=3 writers, 112-144=4 writers, ...
-      parallelTempIO ? 1 : Math.max(1, (threads - 16) / 32 + 1));
+    String processThreadsWrite = "each process thread writes its own temp features";
+    processingAdvanced.deprecated("write_threads", processThreadsWrite);
+    processingAdvanced.deprecated("feature_read_threads", "each archive encode thread reads its own temp features");
+    processingAdvanced.deprecated("mmap_temp", "temp feature files are always memory-mapped to read them");
+    processingAdvanced.deprecated("sort_max_readers", "there is no sort stage anymore, " + processThreadsWrite);
     int featureProcessThreads = processingAdvanced.getInteger(
       "process_threads",
       "number of threads to use when processing input features",
-      Math.max(threads < 8 ? threads : (threads - featureWriteThreads), 1));
+      threads);
     Bounds bounds =
       new Bounds(input.bounds("bounds", "only build tiles inside these bounds (default: the input's bounds)"));
     Path polygonFile =
@@ -201,12 +198,7 @@ public record PlanetilerConfig(
       .arguments(arguments)
       .bounds(bounds)
       .threads(threads)
-      .featureWriteThreads(featureWriteThreads)
       .featureProcessThreads(featureProcessThreads)
-      .featureReadThreads(processingAdvanced.getInteger(
-        "feature_read_threads",
-        "number of threads to use when reading features at tile write time",
-        threads < 32 ? 1 : 2))
       .tileWriteThreads(processingAdvanced.getInteger(
         "tile_write_threads",
         "number of threads used to write tiles - only supported by " + Stream.of(TileArchiveConfig.Format.values())
@@ -226,14 +218,13 @@ public record PlanetilerConfig(
         "compress_temp|gzip_temp",
         "compress temporary features (less disk, more CPU)",
         false))
-      .mmapTempStorage(processingAdvanced.getBoolean("mmap_temp", "use memory-mapped IO for temp feature files", true))
-      .sortMaxReaders(processingAdvanced.getInteger(
-        "sort_max_readers",
-        "maximum number of concurrent read threads to use when sorting chunks",
-        parallelTempIO ? featureProcessThreads : 6))
+      .featuresInMemory(processingAdvanced.getBoolean(
+        "features_in_memory",
+        "hold all rendered features in memory instead of temp files (needs a heap bigger than the features)",
+        false))
       .sortMaxWriters(processingAdvanced.getInteger(
         "sort_max_writers",
-        "maximum number of concurrent write threads to use when sorting chunks",
+        "maximum number of threads writing temp feature files at the same time, unless --parallel-tmp-io is set",
         parallelTempIO ? featureProcessThreads : 6))
       .nodeMapType(processing.getString(
         "nodemap_type",

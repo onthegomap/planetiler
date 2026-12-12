@@ -16,8 +16,9 @@ import com.onthegomap.planetiler.stats.Stats;
 import com.onthegomap.planetiler.util.CloseableConsumer;
 import com.onthegomap.planetiler.util.CommonStringEncoder;
 import com.onthegomap.planetiler.util.DiskBacked;
+import com.onthegomap.planetiler.util.FileUtils;
 import com.onthegomap.planetiler.util.LayerAttrStats;
-import com.onthegomap.planetiler.worker.Worker;
+import com.onthegomap.planetiler.util.MemoryEstimator;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -33,8 +34,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Function;
-import net.jcip.annotations.NotThreadSafe;
 import org.msgpack.core.MessageBufferPacker;
 import org.msgpack.core.MessagePack;
 import org.msgpack.core.MessageUnpacker;
@@ -44,15 +45,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A utility that accepts rendered map features in any order and groups them by tile for a reader to iterate through.
+ * A utility that accepts rendered map features in any order and groups them by tile for readers to iterate through.
  * <p>
- * Only support single-threaded writes and reads.
+ * Each thread writes through its own {@link #writerForThread()}. Once every writer is closed, {@link #prepare()} makes
+ * the features readable, and several threads can then read separate tile ranges at the same time.
  * <p>
  * Limitation: layer name and attribute key strings get compressed into a single byte, so only 250 unique values are
  * supported (see {@link CommonStringEncoder})
  */
-@NotThreadSafe
-public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, DiskBacked {
+public final class FeatureGroup
+  implements Iterable<FeatureGroup.TileFeatures>, DiskBacked, MemoryEstimator.HasEstimate, Closeable {
 
   public static final int SORT_KEY_BITS = 22;
   public static final int SORT_KEY_MAX = (1 << (SORT_KEY_BITS - 1)) - 1;
@@ -61,7 +63,7 @@ public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, 
   private static final int TILE_ID_BITS = 33;
   private static final Logger LOGGER = LoggerFactory.getLogger(FeatureGroup.class);
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper().findAndRegisterModules();
-  private final FeatureSort sorter;
+  private final SortedRuns runs;
   private final Profile profile;
   private final CommonStringEncoder.AsByte commonLayerStrings = new CommonStringEncoder.AsByte();
   private final CommonStringEncoder commonValueStrings = new CommonStringEncoder(100_000);
@@ -71,8 +73,8 @@ public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, 
   private final TileOrder tileOrder;
   private static ThreadLocal<TileCoord> CURRENT_TILE;
 
-  FeatureGroup(FeatureSort sorter, TileOrder tileOrder, Profile profile, PlanetilerConfig config, Stats stats) {
-    this.sorter = sorter;
+  FeatureGroup(SortedRuns runs, TileOrder tileOrder, Profile profile, PlanetilerConfig config, Stats stats) {
+    this.runs = runs;
     this.tileOrder = tileOrder;
     this.profile = profile;
     this.config = config;
@@ -84,16 +86,16 @@ public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, 
 
   record StringEncoders(List<String> layerStrings, List<String> valueStrings) {}
 
-  /** Returns a feature grouper that stores all feature in-memory. Only suitable for toy use-cases like unit tests. */
+  /** Returns a feature grouper that holds all features in memory, no matter how many there are. */
   public static FeatureGroup newInMemoryFeatureGroup(TileOrder tileOrder, Profile profile, PlanetilerConfig config,
     Stats stats) {
-    return new FeatureGroup(FeatureSort.newInMemory(), tileOrder, profile, config, stats);
+    return new FeatureGroup(SortedRuns.create(null, false, false, config.threads(), 1), tileOrder, profile, config,
+      stats);
   }
 
-
   /**
-   * Returns a feature grouper that writes all elements to disk in chunks, sorts each chunk, then reads back in order
-   * from those chunks. Suitable for making maps up to planet-scale.
+   * Returns a feature grouper that stores features in temp files in {@code tempDir}, or holds them all in memory with
+   * {@code --features-in-memory}. Suitable for making maps up to planet-scale.
    */
   public static FeatureGroup newDiskBackedFeatureGroup(TileOrder tileOrder, Path tempDir, Profile profile,
     PlanetilerConfig config, Stats stats) {
@@ -102,14 +104,23 @@ public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, 
 
   /**
    * Returns a feature grouper backed by disk storage. When {@code reuseExisting} is true, skips clearing the temp
-   * directory so that a previously-sorted feature DB can be restored via {@link #initFromManifest(Path)}.
+   * directory so that a previously written feature DB can be restored via {@link #initFromManifest(Path)}.
    */
   public static FeatureGroup newDiskBackedFeatureGroup(TileOrder tileOrder, Path tempDir, Profile profile,
     PlanetilerConfig config, Stats stats, boolean reuseExisting) {
-    return new FeatureGroup(
-      new ExternalMergeSort(tempDir, reuseExisting, config, stats),
-      tileOrder, profile, config, stats
-    );
+    if (!reuseExisting) {
+      FileUtils.deleteDirectory(tempDir);
+    }
+    // With --parallel-tmp-io unset, limit how many threads write temp files at once, since not every disk handles
+    // many concurrent writers well.
+    int maxFileWriters = config.parallelTempIO() ? Integer.MAX_VALUE : config.sortMaxWriters();
+    if (config.featuresInMemory() && config.reuseFeatureDb()) {
+      throw new IllegalArgumentException("--features-in-memory can't be combined with --reuse-featuredb");
+    }
+    Path runsDir = config.featuresInMemory() ? null : tempDir;
+    var runs = SortedRuns.create(runsDir, config.compressTempStorage(), config.reuseFeatureDb(), config.threads(),
+      maxFileWriters);
+    return new FeatureGroup(runs, tileOrder, profile, config, stats);
   }
 
   /**
@@ -142,27 +153,14 @@ public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, 
     }
   }
 
-  /**
-   * Saves the sorted chunk manifest to {@code path} via the underlying {@link ExternalMergeSort}.
-   */
+  /** Saves the list of temp feature files to {@code path} so a later run can restore them. */
   public void saveChunkManifest(Path path) {
-    if (sorter instanceof ExternalMergeSort ems) {
-      ems.saveManifest(path);
-    } else {
-      LOGGER.error("Can't save chunk manifest: sorter is not ExternalMergeSort");
-    }
+    runs.saveManifest(path);
   }
 
-  /**
-   * Restores sorted chunks from a manifest written by {@link #saveChunkManifest(Path)}.
-   */
+  /** Restores the temp feature files from a manifest written by {@link #saveChunkManifest(Path)}. */
   public void initFromManifest(Path path) {
-    if (sorter instanceof ExternalMergeSort ems) {
-      ems.initFromManifest(path);
-      prepared = true;
-    } else {
-      LOGGER.error("Can't initialize chunk manifest: sorter is not ExternalMergeSort");
-    }
+    runs.restore(path);
   }
 
   /**
@@ -223,7 +221,7 @@ public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, 
   }
 
   public long numFeaturesWritten() {
-    return sorter.numFeaturesWritten();
+    return runs.numFeaturesWritten();
   }
 
   /** Returns a function for a single thread to use to serialize rendered features. */
@@ -251,6 +249,7 @@ public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, 
           lastEncodedValue = encodedValue = encodeValue(feature.vectorTileFeature(), null, packer);
         }
 
+        // TODO: try packing the value straight into the writer's staging blocks instead of copy
         return new SortableFeature(encodeKey(feature), encodedValue);
       }
 
@@ -328,29 +327,54 @@ public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, 
       a.tags().size() == b.tags().size();
   }
 
-  /** Returns a new feature writer that can be used for a single thread. */
+  /** Returns a new feature writer for a single thread to use. Close it once the thread is done writing. */
   public CloseableConsumer<SortableFeature> writerForThread() {
-    return sorter.writerForThread();
+    return runs.writerForThread();
   }
 
   @Override
   public Iterator<TileFeatures> iterator() {
-    prepare();
-    return groupIntoTiles(sorter.iterator());
+    return tilesInRange(0, SortedRuns.END_TILE).iterator();
   }
 
   /**
-   * Reads temp features using {@code threads} parallel threads and merges into a sorted list.
-   *
-   * @param threads The number of parallel read threads to spawn
-   * @return a {@link Reader} with a handle to the new read threads that were spawned, and in {@link Iterable} that can
-   *         be used to iterate over the results.
+   * Returns the tiles with tile IDs (from the {@link TileOrder}) in {@code [startTile, endTile)} in order. Several
+   * threads can read separate ranges at the same time.
    */
-  public Reader parallelIterator(int threads) {
+  public Iterable<TileFeatures> tilesInRange(long startTile, long endTile) {
     prepare();
-    var parIter = sorter.parallelIterator(stats, threads);
-    return new Reader(parIter.reader(), () -> groupIntoTiles(parIter.iterator()));
+    return () -> groupIntoTiles(runs.iterator(startTile, endTile));
   }
+
+  /**
+   * Splits all tiles into consecutive ranges of whole tiles holding about {@code targetBytes} of features each, in tile
+   * order, for {@link #tilesInRange(long, long)} to read.
+   */
+  public void forEachTileRange(long targetBytes, Consumer<TileRange> consumer) {
+    prepare();
+    runs.forEachTileRange(targetBytes, consumer);
+  }
+
+  /** Returns the total size of all features in bytes, as {@link #forEachTileRange} counts them. */
+  public long totalBytes() {
+    return runs.totalBytes();
+  }
+
+  /** Returns average number of bytes that reading a tile range reads beyond what it returns. */
+  public long tileRangeReadOverheadBytes() {
+    return (long) runs.numRuns() * SortedRuns.SPAN_BYTES;
+  }
+
+  /** Returns the number of sorted runs that readers will consume and merge. */
+  public int numRuns() {
+    return runs.numRuns();
+  }
+
+  /**
+   * A range of tiles from {@code startTile} (inclusive) to {@code endTile} (exclusive) containing {@code bytes} of
+   * features.
+   */
+  public record TileRange(long startTile, long endTile, long bytes) {}
 
   private Iterator<TileFeatures> groupIntoTiles(Iterator<SortableFeature> entries) {
     // entries are sorted by tile ID, so group consecutive entries in same tile into tiles
@@ -395,23 +419,30 @@ public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, 
 
   @Override
   public long diskUsageBytes() {
-    return sorter.diskUsageBytes();
+    return runs.diskUsageBytes();
   }
 
-  /** Sorts features to prepare for grouping after all features have been written. */
+  @Override
+  public long estimateMemoryUsageBytes() {
+    return runs.estimateMemoryUsageBytes();
+  }
+
+  /** Makes the features readable. Call after every writer is closed. */
   public void prepare() {
     if (!prepared) {
       synchronized (this) {
         if (!prepared) {
-          sorter.sort();
+          runs.openForReading();
           prepared = true;
         }
       }
     }
   }
 
-  public int chunksToRead() {
-    return sorter.chunksToRead();
+  /** Frees the features held in memory and unmaps the temp files, so they can be deleted. */
+  @Override
+  public void close() {
+    runs.close();
   }
 
   // Allocating an array inside the comparator is fine because tied features that differ only by attributes are very
@@ -428,8 +459,6 @@ public final class FeatureGroup implements Iterable<FeatureGroup.TileFeatures>, 
   }
 
   public interface RenderedFeatureEncoder extends Function<RenderedFeature, SortableFeature>, Closeable {}
-
-  public record Reader(Worker readWorker, Iterable<TileFeatures> result) {}
 
   /** Features contained in a single tile. */
   public class TileFeatures {

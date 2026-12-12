@@ -186,17 +186,14 @@ public class Contexts {
       this.arguments = arguments;
       this.config = PlanetilerConfig.from(arguments);
       argumentValues.put("threads", config.threads());
-      argumentValues.put("write_threads", config.featureWriteThreads());
       argumentValues.put("process_threads", config.featureProcessThreads());
-      argumentValues.put("feature_read_threads", config.featureReadThreads());
       //      args.put("loginterval", config.logInterval());
       argumentValues.put("minzoom", config.minzoom());
       argumentValues.put("maxzoom", config.maxzoom());
       argumentValues.put("render_maxzoom", config.maxzoomForRendering());
       argumentValues.put("force", config.force());
       argumentValues.put("compress_temp", config.compressTempStorage());
-      argumentValues.put("mmap_temp", config.mmapTempStorage());
-      argumentValues.put("sort_max_readers", config.sortMaxReaders());
+      argumentValues.put("features_in_memory", config.featuresInMemory());
       argumentValues.put("sort_max_writers", config.sortMaxWriters());
       argumentValues.put("nodemap_type", config.nodeMapType());
       argumentValues.put("nodemap_storage", config.nodeMapStorage());
