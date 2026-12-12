@@ -56,7 +56,7 @@ Boundary(input, "**1) Process Input Files**") {
   Boundary(workers, "Process Workers", "1 per core") {
     System(profile, "Profile")
     System(render, "Render Vector Tile Features")
-    System(sorters, "Stage and sort\nruns of feature")
+    System(sorters, "Stage and sort\nruns of features")
   }
 
   ' slicing diagram
