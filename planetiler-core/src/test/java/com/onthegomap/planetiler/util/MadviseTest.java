@@ -26,7 +26,6 @@ class MadviseTest {
   @EnumSource(Madvise.Advice.class)
   @EnabledOnOs({OS.LINUX, OS.MAC})
   void testAdviseMappedFile(Madvise.Advice advice) throws IOException {
-    assertTrue(Madvise.isAvailable());
     Path file = dir.resolve("file");
     Files.writeString(file, "test");
     try (var arena = Arena.ofShared()) {
@@ -41,7 +40,6 @@ class MadviseTest {
   @Test
   @EnabledOnOs(OS.WINDOWS)
   void testAdviseIsNoOpOnWindows() throws IOException {
-    assertFalse(Madvise.isAvailable());
     Path file = dir.resolve("file");
     Files.writeString(file, "test");
     try (var arena = Arena.ofShared()) {

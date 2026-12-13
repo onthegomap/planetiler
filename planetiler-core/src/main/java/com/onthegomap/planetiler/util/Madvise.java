@@ -66,11 +66,6 @@ public final class Madvise {
     }
   }
 
-  /** Returns {@code true} if {@link #advise(MemorySegment, Advice)} does anything on this system. */
-  public static boolean isAvailable() {
-    return POSIX_MADVISE != null;
-  }
-
   /**
    * Tells the operating system that {@code segment}, a memory-mapped file, will be read following {@code advice}.
    *

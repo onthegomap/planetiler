@@ -36,8 +36,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * the segment slides out of the window. During read phase, the file is memory-mapped and read.
  */
 class ArrayLongLongMapMmap implements LongLongMap.ParallelWrites {
-  // Match Heap ByteBuffers which write big-endian
+  // Big-endian to match the heap ByteBuffers the writers fill.
   private static final ValueLayout.OfLong LONG = ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
+
   /*
    * In order to limit the number of in-memory segments during writes and ensure liveliness, keep track
    * of the current segment index that each worker is working on in the "segments" array. Then use

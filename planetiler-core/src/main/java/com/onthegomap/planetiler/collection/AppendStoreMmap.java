@@ -27,6 +27,7 @@ abstract class AppendStoreMmap implements AppendStore {
   private final Path path;
   private final boolean madvise;
   long outIdx = 0;
+  @SuppressWarnings("java:S3077")
   private volatile MemorySegment file;
   private Arena arena;
 
