@@ -8,7 +8,6 @@ import com.carrotsearch.hppc.IntObjectHashMap;
 import com.carrotsearch.hppc.LongArrayList;
 import com.carrotsearch.hppc.LongObjectHashMap;
 import com.carrotsearch.hppc.ObjectIntHashMap;
-import com.onthegomap.planetiler.util.RepeatedErrorLogger;
 import com.onthegomap.planetiler.FeatureCollector;
 import com.onthegomap.planetiler.Profile;
 import com.onthegomap.planetiler.collection.FeatureGroup;
@@ -28,6 +27,7 @@ import com.onthegomap.planetiler.stats.ProgressLoggers;
 import com.onthegomap.planetiler.stats.Stats;
 import com.onthegomap.planetiler.util.Format;
 import com.onthegomap.planetiler.util.MemoryEstimator;
+import com.onthegomap.planetiler.util.RepeatedErrorLogger;
 import com.onthegomap.planetiler.util.ResourceUsage;
 import com.onthegomap.planetiler.worker.Distributor;
 import com.onthegomap.planetiler.worker.WeightedHandoffQueue;
@@ -340,6 +340,7 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
     var timer = stats.startStage("osm_pass2");
     int processThreads = config.featureProcessThreads();
     long splitWayMultiplier = getSplitWayMultiplier(maxWayId.get());
+    boolean processUntaggedNodes = profile.processUntaggedOsmNodes();
     Counter.MultiThreadCounter blocksProcessed = Counter.newMultiThreadCounter();
     // track relation count separately because they get enqueued onto the distributor near the end
     Counter.MultiThreadCounter relationsProcessed = Counter.newMultiThreadCounter();
@@ -378,8 +379,10 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
             for (var element : block.decodeElements()) {
               if (element instanceof OsmElement.Node node) {
                 phaser.arrive(OsmPhaser.Phase.NODES);
-                SourceFeature feature = processNodePass2(node);
-                render(featureCollectors, renderer, element, feature);
+                if (processUntaggedNodes || !node.tags().isEmpty()) {
+                  SourceFeature feature = processNodePass2(node);
+                  render(featureCollectors, renderer, element, feature);
+                }
               } else if (element instanceof OsmElement.Way way) {
                 phaser.arrive(OsmPhaser.Phase.WAYS);
                 WaySourceFeature feature = processWayPass2(way, nodeLocations);

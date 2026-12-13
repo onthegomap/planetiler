@@ -27,6 +27,8 @@ The root of the schema has the following attributes:
 - `attribution` - An attribution string, which may include HTML such as links
 - `version` - The version number of the tileset
 - `is_overlay` - Is the type of the tileset `overlay` or `baselayer`
+- `process_untagged_osm_nodes` - Set to `true` to process OSM nodes that have no tags as points. By default they are
+  skipped, since most of them are untagged vertices of ways.
 - `sources` - An object where key is the source ID and object is the [Source](#source) definition that points to a file
   containing geographic features to process
 - `tag_mappings` - Specifies that certain tag key should have their values treated as a certain data type.
@@ -221,8 +223,8 @@ A feature is a defined set of objects that meet a specified filter criteria.
 
 - `source` - A string [source](#source) ID, or list of source IDs from which features should be extracted. If missing,
   features from all sources are included.
-- `geometry` - A string enum that indicates which geometry types to include, and how to transform them. Can be one
-  of:
+- `geometry` - A string enum that indicates which geometry types to include, and how to transform them. OSM nodes
+  without tags are only included when [`process_untagged_osm_nodes`](#root) is set. Can be one of:
   - `point` `line` or `polygon` to pass the original feature through
   - `any` (default) to pass the original feature through regardless of geometry type
   - `polygon_centroid` to match on polygons, and emit a point at the center
