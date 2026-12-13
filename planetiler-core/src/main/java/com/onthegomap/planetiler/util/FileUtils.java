@@ -8,6 +8,8 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.ClosedFileSystemException;
@@ -454,6 +456,17 @@ public class FileUtils {
       }
     }
     return result;
+  }
+
+  /**
+   * Memory-maps all of {@code path} for reading.
+   * <p>
+   * The mapping stays valid until {@code arena} closes, and must be closed before the file can be deleted on Windows.
+   */
+  public static MemorySegment mapReadOnly(Path path, Arena arena) throws IOException {
+    try (var channel = FileChannel.open(path, StandardOpenOption.READ)) {
+      return channel.map(FileChannel.MapMode.READ_ONLY, 0, channel.size(), arena);
+    }
   }
 
   /** Closes each of {@code resources}, logging the ones that fail to close instead of stopping at them. */

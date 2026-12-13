@@ -7,6 +7,8 @@ import java.io.ByteArrayInputStream;
 import java.io.Closeable;
 import java.io.EOFException;
 import java.io.IOException;
+import java.lang.foreign.Arena;
+import java.lang.foreign.ValueLayout;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -220,5 +222,26 @@ class FileUtilsTest {
     assertEquals(tmpDir, FileUtils.closestExistingDirectory(file));
     assertEquals(tmpDir, FileUtils.closestExistingDirectory(tmpDir.resolve(Path.of("a", "b", "c.pmtiles"))));
     assertNull(FileUtils.closestExistingDirectory(Path.of("nonexistent-dir", "output.pmtiles")));
+  }
+
+  @Test
+  void testMapReadOnly() throws IOException {
+    Path file = tmpDir.resolve("file");
+    Files.writeString(file, "test");
+    try (var arena = Arena.ofShared()) {
+      var mapped = FileUtils.mapReadOnly(file, arena);
+      assertEquals("test", new String(mapped.toArray(ValueLayout.JAVA_BYTE), StandardCharsets.UTF_8));
+    }
+    // fails on Windows if the mapping is still open
+    Files.delete(file);
+  }
+
+  @Test
+  void testMapReadOnlyEmptyFile() throws IOException {
+    Path file = tmpDir.resolve("file");
+    Files.writeString(file, "");
+    try (var arena = Arena.ofShared()) {
+      assertEquals(0, FileUtils.mapReadOnly(file, arena).byteSize());
+    }
   }
 }

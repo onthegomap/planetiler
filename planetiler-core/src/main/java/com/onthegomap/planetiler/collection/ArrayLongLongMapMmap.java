@@ -2,18 +2,19 @@ package com.onthegomap.planetiler.collection;
 
 import static com.onthegomap.planetiler.util.Exceptions.throwFatalException;
 import static java.nio.file.StandardOpenOption.CREATE;
-import static java.nio.file.StandardOpenOption.READ;
 import static java.nio.file.StandardOpenOption.WRITE;
 
-import com.carrotsearch.hppc.BitSet;
 import com.onthegomap.planetiler.stats.ProcessInfo;
-import com.onthegomap.planetiler.util.ByteBufferUtil;
 import com.onthegomap.planetiler.util.FileUtils;
+import com.onthegomap.planetiler.util.Madvise;
 import com.onthegomap.planetiler.util.SlidingWindow;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
-import java.nio.MappedByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -32,9 +33,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * offset in the input file.
  * <p>
  * During write phase, values are stored in a sliding window of {@link ByteBuffer ByteBuffers} and flushed to disk when
- * the segment slides out of the window. During read phase, they file is memory-mapped and read.
+ * the segment slides out of the window. During read phase, the file is memory-mapped and read.
  */
 class ArrayLongLongMapMmap implements LongLongMap.ParallelWrites {
+  // Big-endian to match the heap ByteBuffers the writers fill.
+  private static final ValueLayout.OfLong LONG = ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
+
   /*
    * In order to limit the number of in-memory segments during writes and ensure liveliness, keep track
    * of the current segment index that each worker is working on in the "segments" array. Then use
@@ -51,17 +55,14 @@ class ArrayLongLongMapMmap implements LongLongMap.ParallelWrites {
   private static final long MAX_BYTES_TO_USE = 5_000_000_000L;
   private final boolean madvise;
   private final int segmentBits;
-  private final long segmentMask;
-  private final long segmentBytes;
   private final SlidingWindow slidingWindow;
   private final Path path;
   private final CopyOnWriteArrayList<AtomicInteger> segments = new CopyOnWriteArrayList<>();
   private final ConcurrentHashMap<Integer, Segment> writeBuffers = new ConcurrentHashMap<>();
   private final BlockingQueue<ByteBuffer> bufferPool;
-  private final BitSet usedSegments = new BitSet();
   private FileChannel writeChannel;
-  private MappedByteBuffer[] segmentsArray;
-  private FileChannel readChannel = null;
+  private Arena readArena;
+  private MemorySegment file;
   private volatile int tail = 0;
   private volatile boolean initialized = false;
 
@@ -85,8 +86,6 @@ class ArrayLongLongMapMmap implements LongLongMap.ParallelWrites {
     }
     this.madvise = madvise;
     this.segmentBits = segmentBits;
-    segmentMask = (1L << segmentBits) - 1;
-    segmentBytes = 1L << segmentBits;
     slidingWindow = new SlidingWindow(maxPendingSegments);
     this.path = path;
     try {
@@ -115,8 +114,11 @@ class ArrayLongLongMapMmap implements LongLongMap.ParallelWrites {
         }
       }
       writeChannel.close();
-      readChannel = FileChannel.open(path, READ);
-      segmentsArray = ByteBufferUtil.mapFile(readChannel, readChannel.size(), segmentBytes, madvise, usedSegments::get);
+      readArena = Arena.ofShared();
+      file = FileUtils.mapReadOnly(path, readArena);
+      if (madvise) {
+        Madvise.advise(file, Madvise.Advice.RANDOM);
+      }
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -142,16 +144,10 @@ class ArrayLongLongMapMmap implements LongLongMap.ParallelWrites {
   public long get(long key) {
     initOnce();
     long byteOffset = key << 3;
-    int idx = (int) (byteOffset >>> segmentBits);
-    if (idx >= segmentsArray.length) {
+    if (byteOffset >= file.byteSize()) {
       return LongLongMap.MISSING_VALUE;
     }
-    MappedByteBuffer mappedByteBuffer = segmentsArray[idx];
-    if (mappedByteBuffer == null) {
-      return LongLongMap.MISSING_VALUE;
-    }
-    int offset = (int) (byteOffset & segmentMask);
-    long result = mappedByteBuffer.getLong(offset);
+    long result = file.get(LONG, byteOffset);
     return result == 0 ? LongLongMap.MISSING_VALUE : result;
   }
 
@@ -167,17 +163,13 @@ class ArrayLongLongMapMmap implements LongLongMap.ParallelWrites {
 
   @Override
   public void close() throws IOException {
-    if (segmentsArray != null) {
-      ByteBufferUtil.free(segmentsArray);
-      segmentsArray = null;
+    if (readArena != null) {
+      readArena.close();
+      readArena = null;
     }
     if (writeChannel != null) {
       writeChannel.close();
       writeChannel = null;
-    }
-    if (readChannel != null) {
-      readChannel.close();
-      readChannel = null;
     }
     FileUtils.delete(path);
   }
@@ -245,11 +237,7 @@ class ArrayLongLongMapMmap implements LongLongMap.ParallelWrites {
     void allocate() {
       slidingWindow.waitUntilInsideWindow(id);
       try {
-        ByteBuffer buffer = bufferPool.take();
-        synchronized (usedSegments) {
-          usedSegments.set(id);
-        }
-        result.complete(buffer);
+        result.complete(bufferPool.take());
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         throwFatalException(e);

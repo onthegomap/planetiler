@@ -93,7 +93,7 @@ abstract class AppendStoreTest {
 
     @BeforeEach
     void setup(@TempDir Path path) {
-      this.store = new AppendStoreMmap.Ints(path.resolve("ints"), 4 << 2, true);
+      this.store = new AppendStoreMmap.Ints(path.resolve("ints"), true);
     }
   }
 
@@ -117,7 +117,7 @@ abstract class AppendStoreTest {
 
     @BeforeEach
     void setup(@TempDir Path path) {
-      this.store = new AppendStoreMmap.Longs(path.resolve("longs"), 4 << 2, true);
+      this.store = new AppendStoreMmap.Longs(path.resolve("longs"), true);
     }
   }
 
@@ -134,7 +134,7 @@ abstract class AppendStoreTest {
     @BeforeEach
     void setup(@TempDir Path path) {
       this.store = new AppendStore.SmallLongs(
-        i -> new AppendStoreMmap.Ints(path.resolve("smalllongs" + i), 4 << 2, true));
+        i -> new AppendStoreMmap.Ints(path.resolve("smalllongs" + i), true));
     }
   }
 

@@ -40,7 +40,6 @@ import com.onthegomap.planetiler.stats.Stats;
 import com.onthegomap.planetiler.stats.Timers;
 import com.onthegomap.planetiler.util.AnsiColors;
 import com.onthegomap.planetiler.util.BuildInfo;
-import com.onthegomap.planetiler.util.ByteBufferUtil;
 import com.onthegomap.planetiler.util.CompletableFutures;
 import com.onthegomap.planetiler.util.DiskSpaceAdvice;
 import com.onthegomap.planetiler.util.Downloader;
@@ -315,10 +314,6 @@ public class Planetiler {
     }
     var thisInputFile = new OsmInputFile(path, config.osmLazyReads());
     osmInputFile = thisInputFile;
-    // fail fast if there is some issue with madvise on this system
-    if (config.nodeMapMadvise() || config.multipolygonGeometryMadvise()) {
-      ByteBufferUtil.init();
-    }
     return appendStage(new SequentialStage(
       name,
       List.of(

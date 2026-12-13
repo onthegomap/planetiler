@@ -23,7 +23,6 @@ The `planetiler-core` module includes the following software:
   - com.google.guava:guava (Apache license)
   - com.google.protobuf:protobuf-java (BSD 3-Clause License)
   - com.carrotsearch:hppc (Apache license)
-  - com.github.jnr:jnr-ffi (Apache license)
   - org.roaringbitmap:RoaringBitmap (Apache license)
   - org.projectnessie.cel:cel-tools (Apache license)
   - mil.nga.geopackage:geopackage (MIT license)
@@ -42,7 +41,6 @@ The `planetiler-core` module includes the following software:
   - `Imposm3Parsers` from [imposm3](https://github.com/omniscale/imposm3) (Apache license)
   - `PbfDecoder` from [osmosis](https://github.com/openstreetmap/osmosis) (Public Domain)
   - `PbfFieldDecoder` from [osmosis](https://github.com/openstreetmap/osmosis) (Public Domain)
-  - `Madvise` from [uppend](https://github.com/upserve/uppend/) (MIT License)
   - `ArrayLongMinHeap` implementations from [graphhopper](https://github.com/graphhopper/graphhopper) (Apache license)
   - `Hilbert` implementation
     from [github.com/rawrunprotected/hilbert_curves](https://github.com/rawrunprotected/hilbert_curves) (Public Domain)
