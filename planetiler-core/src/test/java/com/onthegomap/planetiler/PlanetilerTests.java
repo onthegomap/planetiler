@@ -1330,6 +1330,38 @@ class PlanetilerTests {
     ), results.tiles);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void testOsmUntaggedNodes(boolean processUntaggedNodes) throws Exception {
+    var results = runWithOsmElements(
+      Map.of("threads", "1"),
+      List.of(
+        new OsmElement.Node(1, 0, 0),
+        with(new OsmElement.Node(2, GeoUtils.getWorldLat(0.75), GeoUtils.getWorldLon(0.75)),
+          t -> t.setTag("attr", "value"))
+      ),
+      new Profile() {
+        @Override
+        public boolean processUntaggedOsmNodes() {
+          return processUntaggedNodes;
+        }
+
+        @Override
+        public void processFeature(SourceFeature in, FeatureCollector features) {
+          features.point("layer")
+            .setZoomRange(0, 0)
+            .inheritAttrFromSource("attr");
+        }
+      }
+    );
+
+    var untagged = feature(newPoint(128, 128), Map.of());
+    var tagged = feature(newPoint(192, 192), Map.of("attr", "value"));
+    assertSubmap(Map.of(
+      TileCoord.ofXYZ(0, 0, 0), processUntaggedNodes ? List.of(untagged, tagged) : List.of(tagged)
+    ), results.tiles);
+  }
+
   @Test
   void testExceptionWhileProcessingOsm() {
     assertThrows(RuntimeException.class, () -> runWithOsmElements(

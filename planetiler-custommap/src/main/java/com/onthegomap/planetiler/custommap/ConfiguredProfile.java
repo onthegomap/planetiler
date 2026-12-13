@@ -101,6 +101,11 @@ public class ConfiguredProfile implements Profile {
   }
 
   @Override
+  public boolean processUntaggedOsmNodes() {
+    return schema.processUntaggedOsmNodes();
+  }
+
+  @Override
   public void processFeature(SourceFeature sourceFeature, FeatureCollector featureCollector) {
     var context = rootContext.createProcessFeatureContext(sourceFeature, tagValueProducer);
     var matches = featureLayerMatcher.getMatchesWithTriggers(context);

@@ -15,6 +15,7 @@ public record SchemaConfig(
   String attribution,
   @JsonProperty("version") String version,
   @JsonProperty("is_overlay") Boolean isOverlay,
+  @JsonProperty("process_untagged_osm_nodes") Boolean processUntaggedOsmNodes,
   Map<String, DataSource> sources,
   Object definitions,
   @JsonProperty("tag_mappings") Map<String, Object> inputMappings,
@@ -40,6 +41,11 @@ public record SchemaConfig(
   @Override
   public Boolean isOverlay() {
     return isOverlay == null ? false : isOverlay;
+  }
+
+  @Override
+  public Boolean processUntaggedOsmNodes() {
+    return processUntaggedOsmNodes != null && processUntaggedOsmNodes;
   }
 
   public static SchemaConfig load(Path path) {

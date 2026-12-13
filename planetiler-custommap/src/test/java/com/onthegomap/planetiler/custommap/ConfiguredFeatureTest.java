@@ -2044,4 +2044,27 @@ class ConfiguredFeatureTest {
       assertEquals(output, feature.getSortKey());
     }, 1);
   }
+
+  @ParameterizedTest
+  @CsvSource(value = {
+    "'', false",
+    "'process_untagged_osm_nodes: false', false",
+    "'process_untagged_osm_nodes: true', true",
+  })
+  void testIncludeUntaggedOsmNodes(String option, boolean expected) {
+    var config = """
+      %s
+      sources:
+        osm:
+          type: osm
+          url: geofabrik:rhode-island
+          local_path: data/rhode-island.osm.pbf
+      layers:
+      - id: testLayer
+        features:
+        - source: osm
+          geometry: point
+      """.formatted(option);
+    assertEquals(expected, loadConfig(config).processUntaggedOsmNodes());
+  }
 }

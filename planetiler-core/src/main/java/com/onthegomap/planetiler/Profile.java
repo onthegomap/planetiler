@@ -66,6 +66,19 @@ public interface Profile extends FeatureProcessor<SourceFeature> {
   default void preprocessOsmWay(OsmElement.Way way) {}
 
   /**
+   * Return true to pass OSM nodes that have no tags as points to
+   * {@link #processFeature(SourceFeature, FeatureCollector)}.
+   * <p>
+   * Most OSM nodes are untagged vertices of ways, so by default they are skipped and the profile only sees nodes with
+   * at least one tag. Ways and relations still get the locations of their untagged nodes either way.
+   *
+   * @return true to process OSM nodes without tags, false (the default) to skip them
+   */
+  default boolean processUntaggedOsmNodes() {
+    return false;
+  }
+
+  /**
    * To break OSM ways at nodes where they intersect, return true from this method to make it participate in way
    * splitting and also ask for the split way instead of full one using {@link FeatureCollector#splitLine(String)} in
    * {@link #processFeature(SourceFeature, FeatureCollector)}.

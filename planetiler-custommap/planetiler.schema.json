@@ -25,6 +25,10 @@
       "description": "A flag defining the type of the tileset as `overlay` or `baselayer`",
       "type": "boolean"
     },
+    "process_untagged_osm_nodes": {
+      "description": "Set to true to process OSM nodes that have no tags as points, which are skipped by default",
+      "type": "boolean"
+    },
     "definitions": {
       "description": "An unparsed spot where you can define anchors and aliases to be used in other parts of the schema",
       "type": "object",
