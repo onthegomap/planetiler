@@ -10,7 +10,6 @@ import crosby.binary.Fileformat;
 import crosby.binary.Osmformat;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -42,17 +41,6 @@ public class PbfDecoder implements Iterable<OsmElement> {
     byte[] data = readBlobContent(rawBlob);
     block = Osmformat.PrimitiveBlock.parseFrom(data);
     fieldDecoder = new PbfFieldDecoder(block);
-  }
-
-  private PbfDecoder(ByteBuffer rawBlob) throws IOException {
-    byte[] data = readBlobContent(rawBlob);
-    block = Osmformat.PrimitiveBlock.parseFrom(data);
-    fieldDecoder = new PbfFieldDecoder(block);
-  }
-
-  private static byte[] readBlobContent(ByteBuffer input) throws IOException {
-    return readBlobContent(Fileformat.Blob.parseFrom(input));
-
   }
 
   private static byte[] readBlobContent(byte[] input) throws IOException {
@@ -102,15 +90,6 @@ public class PbfDecoder implements Iterable<OsmElement> {
 
   /** Decompresses and parses a block of primitive OSM elements. */
   public static Iterable<OsmElement> decode(byte[] raw) {
-    try {
-      return new PbfDecoder(raw);
-    } catch (IOException e) {
-      throw new UncheckedIOException("Unable to process PBF blob", e);
-    }
-  }
-
-  /** Decompresses and parses a block of primitive OSM elements. */
-  public static Iterable<OsmElement> decode(ByteBuffer raw) {
     try {
       return new PbfDecoder(raw);
     } catch (IOException e) {

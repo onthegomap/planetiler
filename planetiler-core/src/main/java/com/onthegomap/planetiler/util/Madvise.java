@@ -1,98 +1,97 @@
-/*
-MIT License
-
-Copyright (c) 2017 Upserve, Inc.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
- */
 package com.onthegomap.planetiler.util;
 
-import com.kenai.jffi.MemoryIO;
-import java.io.IOException;
-import java.nio.ByteBuffer;
-import jnr.ffi.LibraryLoader;
-import jnr.ffi.types.size_t;
+import static java.lang.foreign.ValueLayout.JAVA_INT;
+import static java.lang.foreign.ValueLayout.JAVA_LONG;
+
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemorySegment;
+import java.lang.invoke.MethodHandle;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
- * Wrapper for native madvise function to be used via the public API
- * {@link ByteBufferUtil#posixMadvise(ByteBuffer, ByteBufferUtil.Madvice)}.
+ * Hints to the operating system about how memory-mapped files will be read, through {@code posix_madvise}.
  * <p>
- * Ported from <a href=
- * "https://github.com/upserve/uppend/blob/70967c6f24d7f1a3bbc18799f485d981da93f53b/src/main/java/com/upserve/uppend/blobs/NativeIO.java">upserve/uppend/NativeIO</a>.
+ * Calls into the C library, so it only does something on systems that have {@code posix_madvise} (Linux and macOS, not
+ * Windows) and when the JVM allows native access ({@code --enable-native-access=ALL-UNNAMED}, set in the planetiler
+ * jar's manifest). Elsewhere every call is a no-op.
  *
- * @see <a href="https://man7.org/linux/man-pages/man2/madvise.2.html">madvise(2) — Linux manual page</a>
+ * @see <a href="https://man7.org/linux/man-pages/man3/posix_madvise.3.html">posix_madvise(3)</a>
  */
-class Madvise {
+public final class Madvise {
 
-  private static final NativeC nativeC = LibraryLoader.create(NativeC.class).load("c");
-  static int pageSize;
+  private static final Logger LOGGER = LoggerFactory.getLogger(Madvise.class);
+  private static final long PAGE_SIZE;
+  private static final MethodHandle POSIX_MADVISE;
 
   static {
+    long pageSize = 0;
+    MethodHandle posixMadvise = null;
     try {
-      pageSize = nativeC.getpagesize(); // 4096 on most Linux
-    } catch (UnsatisfiedLinkError e) {
-      pageSize = -1;
+      var linker = Linker.nativeLinker();
+      var libc = linker.defaultLookup();
+      var getPageSizeAddress = libc.find("getpagesize");
+      var posixMadviseAddress = libc.find("posix_madvise");
+      if (getPageSizeAddress.isPresent() && posixMadviseAddress.isPresent()) {
+        pageSize = (int) linker.downcallHandle(getPageSizeAddress.get(), FunctionDescriptor.of(JAVA_INT)).invokeExact();
+        posixMadvise = linker.downcallHandle(
+          posixMadviseAddress.get(),
+          FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_INT));
+      }
+    } catch (Throwable e) { // NOSONAR - IllegalCallerException when native access is denied, or a failed downcall
+      LOGGER.debug("posix_madvise not available", e);
+    }
+    PAGE_SIZE = pageSize;
+    POSIX_MADVISE = Long.bitCount(pageSize) == 1 ? posixMadvise : null;
+    if (POSIX_MADVISE == null) {
+      LOGGER.debug("posix_madvise not available on this system, memory-mapped reads may be slower");
     }
   }
 
-  private static long alignedAddress(long address) {
-    return address & (-pageSize);
+  private Madvise() {}
+
+  /** Access patterns from {@code posix_madvise(3)}, with the values Linux and macOS both use. */
+  public enum Advice {
+    NORMAL(0),
+    RANDOM(1),
+    SEQUENTIAL(2),
+    WILLNEED(3),
+    DONTNEED(4);
+
+    private final int value;
+
+    Advice(int value) {
+      this.value = value;
+    }
   }
 
-  private static long alignedSize(long address, int capacity) {
-    long end = address + capacity;
-    end = (end + pageSize - 1) & (-pageSize);
-    return end - alignedAddress(address);
+  /** Returns {@code true} if {@link #advise(MemorySegment, Advice)} does anything on this system. */
+  public static boolean isAvailable() {
+    return POSIX_MADVISE != null;
   }
 
   /**
-   * Give a hint to the system how a mapped memory segment will be used so the OS can optimize performance.
+   * Tells the operating system that {@code segment}, a memory-mapped file, will be read following {@code advice}.
    *
-   * @param buffer The mapped memory segment.
-   * @param value  The advice to use.
-   * @throws IOException If an error occurs or madvise not available on this system
-   * @see <a href="https://man7.org/linux/man-pages/man2/madvise.2.html">madvise(2) — Linux manual page</a>
+   * @return {@code true} if the operating system accepted the advice, {@code false} if it failed or isn't available
    */
-  static void posixMadvise(ByteBuffer buffer, int value) throws IOException {
-    if (pageSize <= 0) {
-      throw new IOException("madvise failed, pagesize not available");
+  public static boolean advise(MemorySegment segment, Advice advice) {
+    if (POSIX_MADVISE == null || segment.byteSize() == 0) {
+      return false;
     }
-    final long address = MemoryIO.getInstance().getDirectBufferAddress(buffer);
-    final int capacity = buffer.capacity();
-
-    long alignedAddress = alignedAddress(address);
-    long alignedSize = alignedSize(alignedAddress, capacity);
+    // posix_madvise needs a page-aligned address, so extend the range back to the start of its first page.
+    long start = segment.address() & -PAGE_SIZE;
+    long length = segment.address() + segment.byteSize() - start;
     try {
-      int val = nativeC.posix_madvise(alignedAddress, alignedSize, value);
-      if (val != 0) {
-        throw new IOException(String.format("System call madvise failed with code: %d", val));
+      int error = (int) POSIX_MADVISE.invokeExact(start, length, advice.value);
+      if (error != 0) {
+        LOGGER.debug("posix_madvise {} failed with error {}", advice, error);
       }
-    } catch (UnsatisfiedLinkError error) {
-      throw new IOException("madvise failed", error);
+      return error == 0;
+    } catch (Throwable e) { // NOSONAR - invokeExact declares Throwable, a hint must never fail the run
+      LOGGER.debug("posix_madvise {} failed", advice, e);
+      return false;
     }
-  }
-
-  /** JNR-FFI will automatically compile these to wrappers around native functions with the same signatures. */
-  public interface NativeC {
-
-    int posix_madvise(@size_t long address, @size_t long size, int advice);
-
-    int getpagesize();
   }
 }

@@ -2,7 +2,6 @@ package com.onthegomap.planetiler.reader.osm;
 
 import com.onthegomap.planetiler.config.Bounds;
 import com.onthegomap.planetiler.reader.FileFormatException;
-import com.onthegomap.planetiler.util.ByteBufferUtil;
 import com.onthegomap.planetiler.util.DiskBacked;
 import com.onthegomap.planetiler.util.FileUtils;
 import crosby.binary.Fileformat.BlobHeader;
@@ -68,15 +67,6 @@ public class OsmInputFile implements Bounds.Provider, Supplier<OsmBlockSource>, 
     int read = channel.read(buf);
     if (read != length) {
       throw new IOException("Tried to read " + length + " bytes but only got " + read);
-    }
-    return buf.flip().array();
-  }
-
-  private static byte[] readBytes(FileChannel channel, long offset, int length) throws IOException {
-    ByteBuffer buf = ByteBuffer.allocate(length);
-    int read = channel.read(buf, offset);
-    if (read != length) {
-      throw new IOException("Tried to read " + length + " bytes at " + offset + " but only got " + read);
     }
     return buf.flip().array();
   }
@@ -236,7 +226,7 @@ public class OsmInputFile implements Bounds.Provider, Supplier<OsmBlockSource>, 
           if ("OSMData".equals(headerType)) {
             consumer.accept(new LazyBlock(blockStartPosition, blockSize, lazyReadChannel));
           } else if ("OSMHeader".equals(headerType)) {
-            validateHeader(readBytes(channel, blockStartPosition, blockSize));
+            validateHeader(FileUtils.readFully(channel, blockStartPosition, blockSize));
           } else {
             LOGGER.warn("Unrecognized OSM PBF blob header type: {}", headerType);
           }
@@ -260,10 +250,7 @@ public class OsmInputFile implements Bounds.Provider, Supplier<OsmBlockSource>, 
 
       public Iterable<OsmElement> decodeElements() {
         try {
-          var buffer = channel.map(FileChannel.MapMode.READ_ONLY, offset, length);
-          var result = PbfDecoder.decode(buffer);
-          ByteBufferUtil.free(buffer);
-          return result;
+          return PbfDecoder.decode(FileUtils.readFully(channel, offset, length));
         } catch (IOException e) {
           throw new UncheckedIOException(e);
         }
