@@ -1247,12 +1247,12 @@ public class Planetiler {
 
     // Keep reuse metadata next to feature.db so it survives directory cleanup and is easy to atomically manage.
     var stringEncoderPath = featureDbPath.resolve(featureDbPath.getFileName() + ".strings");
-    var chunkManifestPath = featureDbPath.resolve(featureDbPath.getFileName() + ".manifest");
+    var runManifestPath = featureDbPath.resolve(featureDbPath.getFileName() + ".runs");
     boolean hasFeatureDb = Files.exists(featureDbPath);
     boolean hasStringEncoders = Files.exists(stringEncoderPath);
-    boolean hasChunkManifest = Files.exists(chunkManifestPath);
+    boolean hasRunManifest = Files.exists(runManifestPath);
     boolean hasSourceInfo = Files.exists(sourceInfoPath());
-    boolean hasReusableFeatureDb = hasFeatureDb && hasStringEncoders && hasChunkManifest && hasSourceInfo;
+    boolean hasReusableFeatureDb = hasFeatureDb && hasStringEncoders && hasRunManifest && hasSourceInfo;
     boolean reuseExistingFeatureDb = config.reuseFeatureDb() && hasReusableFeatureDb;
 
     logStart();
@@ -1325,10 +1325,12 @@ public class Planetiler {
       // must construct this after bounds providers are added in order to infer bounds from the input source if not provided
       TileArchiveMetadata tileArchiveMetadata = new TileArchiveMetadata(profile, config);
 
-      try (WriteableTileArchive archive = TileArchives.newWriter(output, config)) {
-        featureGroup =
-          FeatureGroup.newDiskBackedFeatureGroup(archive.tileOrder(), featureDbPath, profile, config, stats,
-            reuseExistingFeatureDb);
+      try (
+        WriteableTileArchive archive = TileArchives.newWriter(output, config);
+        FeatureGroup features = FeatureGroup.newDiskBackedFeatureGroup(archive.tileOrder(), featureDbPath, profile,
+          config, stats, reuseExistingFeatureDb)
+      ) {
+        featureGroup = features;
         stats.monitorFile("nodes", nodeDbPath);
         stats.monitorFile("features", featureDbPath);
         stats.monitorFile("multipolygons", multipolygonPath);
@@ -1336,7 +1338,7 @@ public class Planetiler {
 
         if (reuseExistingFeatureDb) {
           featureGroup.loadStringEncoders(stringEncoderPath);
-          featureGroup.initFromManifest(chunkManifestPath);
+          featureGroup.initFromManifest(runManifestPath);
         } else {
           for (Step step : steps) {
             switch (step) {
@@ -1367,7 +1369,7 @@ public class Planetiler {
           featureGroup.prepare();
           if (config.reuseFeatureDb()) {
             featureGroup.saveStringEncoders(stringEncoderPath);
-            featureGroup.saveChunkManifest(chunkManifestPath);
+            featureGroup.saveChunkManifest(runManifestPath);
             saveSourceInfo();
           }
         }
@@ -1570,8 +1572,10 @@ public class Planetiler {
     readPhase.addDisk(nodeDbPath, nodeMapSize, "temporary node location cache");
     readPhase.addDisk(multipolygonPath, multipolygonGeometrySize, "temporary multipolygon geometry cache");
     // feature db persists across read/write phase
-    readPhase.addDisk(featureDbPath, featureSize, "temporary feature storage");
-    writePhase.addDisk(featureDbPath, featureSize, "temporary feature storage");
+    if (!config.featuresInMemory()) {
+      readPhase.addDisk(featureDbPath, featureSize, "temporary feature storage");
+      writePhase.addDisk(featureDbPath, featureSize, "temporary feature storage");
+    }
     // output only needed during write phase
     writePhase.addDisk(output.getLocalPath(), outputSize, "archive output");
     // if the user opts to remove an input source after reading to free up additional space for the output...
@@ -1598,6 +1602,9 @@ public class Planetiler {
       .addAll(nodeMapUsages)
       .addAll(multipolygonGeometryUsages)
       .addMemory(profile().estimateRamRequired(osmSizeBytes()), "temporary profile storage");
+    if (config.featuresInMemory()) {
+      check.addMemory(profile.estimateIntermediateDiskBytes(osmSizeBytes()), "features in memory");
+    }
 
     check.checkAgainstLimits(config().force(), true);
 

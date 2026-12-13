@@ -1,8 +1,8 @@
 package com.onthegomap.planetiler.custommap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.onthegomap.planetiler.config.Arguments;
 import com.onthegomap.planetiler.custommap.expression.ParseException;
@@ -220,9 +220,9 @@ class ContextsTest {
     var root = Contexts.buildRootContext(
       Arguments.of(Map.of()),
       Map.of(
-        "mmap", "${ args.threads < 1 }"
+        "compress", "${ args.threads < 1 }"
       )
     );
-    assertTrue(root.config().mmapTempStorage());
+    assertFalse(root.config().compressTempStorage());
   }
 }

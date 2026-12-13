@@ -151,14 +151,8 @@
         "threads": {
           "description": "Default number of threads to use."
         },
-        "write_threads": {
-          "description": "Default number of threads to use when writing temp features"
-        },
         "process_threads": {
           "description": "Default number of threads to use when processing input features"
-        },
-        "feature_read_threads": {
-          "description": "Default number of threads to use when reading features at tile write time"
         },
         "minzoom": {
           "description": "Minimum tile zoom level to emit"
@@ -191,8 +185,8 @@
             }
           ]
         },
-        "mmap_temp": {
-          "description": "Use memory-mapped IO for temp feature files",
+        "features_in_memory": {
+          "description": "Store all rendered features in memory instead of temp files (needs a heap bigger than the features)",
           "anyOf": [
             {
               "type": "string"
@@ -235,11 +229,8 @@
             }
           }
         },
-        "sort_max_readers": {
-          "description": "Maximum number of concurrent read threads to use when sorting chunks"
-        },
         "sort_max_writers": {
-          "description": "Maximum number of concurrent write threads to use when sorting chunks"
+          "description": "Maximum number of threads writing temp feature files at the same time, unless parallel_tmp_io is set"
         },
         "nodemap_type": {
           "description": "Type of node location map",

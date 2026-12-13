@@ -742,4 +742,14 @@ class ArgumentsTest {
     args.getString("output=<file>|-o", "output", "data/old.mbtiles");
     assertEquals(List.of("unknown option --old-output"), args.unknownOptions());
   }
+
+  @Test
+  void testDeprecatedOptionIsAcceptedButNotListed() {
+    var args = Arguments.fromArgs("--write-threads=4", "--maxzoom=3");
+    args.deprecated("write_threads", "each process thread writes its own temp features");
+    args.deprecated("mmap_temp", "temp feature files are always memory-mapped to read them");
+    args.getInteger("maxzoom", "", 14);
+    assertEquals(List.of(), args.unknownOptions());
+    assertEquals(List.of("maxzoom"), args.options().stream().map(Arguments.Option::name).toList());
+  }
 }

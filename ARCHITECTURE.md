@@ -6,9 +6,9 @@ Planetiler builds a map in 3 phases:
 
 1. [Process Input Files](#1-process-input-files) according to the [Profile](#profiles) and write vector tile features to
    intermediate files on disk
-2. [Sort Features](#2-sort-features) by tile ID
-3. [Emit Vector Tiles](#3-emit-vector-tiles) by iterating through sorted features to group by tile ID, encoding, and
-   writing to the output tile archive
+2. [Sort Features](#2-sort-features) by tile ID, in batches as each worker writes them
+3. [Emit Vector Tiles](#3-emit-vector-tiles) by merging the sorted features to group by tile ID, encoding, and writing
+   to the output tile archive
 
 User-defined [profiles](#profiles) customize the behavior of each part of this pipeline.
 
@@ -19,9 +19,12 @@ reads [SourceFeatures](planetiler-core/src/main/java/com/onthegomap/planetiler/r
 from each input source:
 
 - For "simple
-  sources" [NaturalEarthReader](planetiler-core/src/main/java/com/onthegomap/planetiler/reader/NaturalEarthReader.java)
-  or [ShapefileReader](planetiler-core/src/main/java/com/onthegomap/planetiler/reader/shapefile/ShapefileReader.java) can get the
-  latitude/longitude geometry directly from each feature
+  sources" [NaturalEarthReader](planetiler-core/src/main/java/com/onthegomap/planetiler/reader/NaturalEarthReader.java),
+  [ShapefileReader](planetiler-core/src/main/java/com/onthegomap/planetiler/reader/shapefile/ShapefileReader.java),
+  [GeoPackageReader](planetiler-core/src/main/java/com/onthegomap/planetiler/reader/GeoPackageReader.java),
+  [GeoJsonReader](planetiler-core/src/main/java/com/onthegomap/planetiler/reader/geojson/GeoJsonReader.java)
+  or [ParquetReader](planetiler-core/src/main/java/com/onthegomap/planetiler/reader/parquet/ParquetReader.java) can get
+  the latitude/longitude geometry directly from each feature
 - For OpenStreetMap `.osm.pbf` files,
   [OsmReader](planetiler-core/src/main/java/com/onthegomap/planetiler/reader/osm/OsmReader.java)
   needs to make 2 passes through the input file to construct feature geometries:
@@ -77,52 +80,46 @@ generate vector tile features according to the [profile](#profiles) in a worker 
       using [FeatureGroup#newRenderedFeatureEncoder](planetiler-core/src/main/java/com/onthegomap/planetiler/collection/FeatureGroup.java)
       consisting of a sortable 64-bit `long` key (zoom, x, y, layer, sort order) and a binary value encoded
       using [MessagePack](https://msgpack.org/) (feature group/limit, feature ID, geometry type, tags, geometry)
-    - Add the encoded feature to
-      a [WorkQueue](planetiler-core/src/main/java/com/onthegomap/planetiler/worker/WorkQueue.java)
-
-Finally, a single-threaded writer reads encoded features off of the work queue and writes them to disk
-using [ExternalMergeSort#add](planetiler-core/src/main/java/com/onthegomap/planetiler/collection/ExternalMergeSort.java)
-
-- Write features to a "chunk" file until that file hits a size limit (i.e. 1GB) then start writing to a new file
+    - Hand the encoded feature to that
+      worker's [SortedRuns](planetiler-core/src/main/java/com/onthegomap/planetiler/collection/SortedRuns.java) writer
 
 ## 2) Sort Features
 
-[ExternalMergeSort](planetiler-core/src/main/java/com/onthegomap/planetiler/collection/ExternalMergeSort.java) sorts all
-of the intermediate features using a worker thread per core:
+Each process worker writes its features to a pending batch and when that batch fills up, it sorts the the batch and
+writes the sorted run to disk. Reader threads in step 3 merge the sorted runs.
 
-- Read each "chunk" file into memory
-- Sort the features it contains by 64-bit `long` key
-- Write the chunk back to disk
+- [StagedFeatures](planetiler-core/src/main/java/com/onthegomap/planetiler/collection/StagedFeatures.java) collects
+  the encoded features in memory until the batch exceeds a threshold based on the JVM heap size
+- Then it sorts them by 64-bit `long` key, breaking ties by value bytes so the output is deterministic
+- Then it writes them to disk as a "sorted run" file
+- With `--features-in-memory`, sorted runs stay in memory instead of temp files
 
 ## 3) Emit Vector Tiles
 
 [TileArchiveWriter](planetiler-core/src/main/java/com/onthegomap/planetiler/archive/TileArchiveWriter.java) is the main
-driver.
-First, a single-threaded reader reads features from disk:
+driver. First, a single-threaded dispatcher splits all tiles into consecutive ranges containing about the same number of
+bytes each (so a range may have a single large tile, or thousands of small tiles), then it hands them to worker
+threads (default 1 per core). Each worker reads its range of tiles:
 
-- [ExternalMergeSort](planetiler-core/src/main/java/com/onthegomap/planetiler/collection/ExternalMergeSort.java) emits
-  sorted features by doing a k-way merge using a priority queue of iterators reading from each sorted chunk
+- [SortedRuns](planetiler-core/src/main/java/com/onthegomap/planetiler/collection/SortedRuns.java) emits the features
+  in the range in sorted order by doing a k-way merge of the part of each sorted run that contains those tiles
 - [FeatureGroup](planetiler-core/src/main/java/com/onthegomap/planetiler/collection/FeatureGroup.java) collects
   consecutive features in the same tile into a `TileFeatures` instance, dropping features in the same group over the
   grouping limit to limit point label density
-- Then [TileArchiveWriter](planetiler-core/src/main/java/com/onthegomap/planetiler/archive/TileArchiveWriter.java)
-  groups tiles
-  into variable-sized batches for workers to process (complex tiles get their own batch to ensure workers stay busy
-  while the writer thread waits for finished tiles in order)
-
-Then, process tile batches in worker threads (default 1 per core):
-
-- For each tile in the batch, first check to see if it has the same contents as the previous tile to avoid re-encoding
+- For each tile in the range, first check to see if it has the same contents as the previous tile to avoid re-encoding
   the same thing for large filled areas (i.e. oceans)
 - Encode using [VectorTile](planetiler-core/src/main/java/com/onthegomap/planetiler/VectorTile.java)
 - gzip each encoded tile
-- Pass the batch of encoded vector tiles to the writer thread
+- Pass the encoded vector tiles of the range to the writer thread
 
-Finally, a single-threaded writer writes encoded vector tiles to the output archive format:
+Finally, a single-threaded writer writes encoded vector tiles to the output archive format, waiting for each range in
+the order it was dispatched so tiles get written in order:
 
 - For MBTiles, create the largest prepared statement supported by SQLite (999 parameters)
-- Iterate through finished vector tile batches until the prepared statement is full, flush to disk, then repeat
+- Iterate through finished vector tiles until the prepared statement is full, flush to disk, then repeat
 - Then flush any remaining tiles at the end
+- For PMTiles, append each tile's data to the file (writing repeated tiles like ocean only once), then write the
+  directories and header at the end
 
 ## Profiles
 

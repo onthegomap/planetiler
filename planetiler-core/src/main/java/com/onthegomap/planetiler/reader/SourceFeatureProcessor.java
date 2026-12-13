@@ -166,8 +166,7 @@ public class SourceFeatureProcessor<F extends SourceFeature> {
           }
         })
         .addBuffer("process_queue", 100)
-        .processAndWrite(config.parallelTempIO(), config.featureProcessThreads(), config.featureWriteThreads(), writer,
-          (batches, next) -> {
+        .processAndWrite(config.featureProcessThreads(), writer, (batches, next) -> {
             var featureCollectors = new FeatureCollector.Factory(config, stats);
             var sourceStats = new ProcessStatsBySource(progressBySource);
             try (
@@ -213,7 +212,7 @@ public class SourceFeatureProcessor<F extends SourceFeature> {
         sources.forEach(source -> rows.add(source.progress()));
       }
       rows.addAll(alsoRunning);
-      loggers.addFileSize(writer).newLine()
+      loggers.addFileSizeAndRam(writer).newLine()
         .addSourceProgress(rows).newLine()
         .addProcessStats().newLine()
         .addPipelineStats(pipeline);

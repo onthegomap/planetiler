@@ -338,7 +338,6 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
    */
   public void pass2(FeatureGroup writer, PlanetilerConfig config) {
     var timer = stats.startStage("osm_pass2");
-    int writeThreads = config.featureWriteThreads();
     int processThreads = config.featureProcessThreads();
     long splitWayMultiplier = getSplitWayMultiplier(maxWayId.get());
     Counter.MultiThreadCounter blocksProcessed = Counter.newMultiThreadCounter();
@@ -359,7 +358,7 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
     var pipeline = WorkerPipeline.start("osm_pass2", stats)
       .fromGenerator("read", osmBlockSource::forEachBlock)
       .addBuffer("pbf_blocks", Math.max(10, processThreads / 2))
-      .processAndWrite(config.parallelTempIO(), processThreads, writeThreads, writer, (prev, next) -> {
+      .processAndWrite(processThreads, writer, (prev, next) -> {
         // avoid contention trying to get the thread-local counters by getting them once when thread starts
         Counter blocks = blocksProcessed.counterForThread();
         Counter rels = relationsProcessed.counterForThread();
@@ -408,7 +407,7 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
       .addRatePercentCounter("ways", pass1Phaser.ways(), pass2Phaser::ways, true)
       .addRatePercentCounter("rels", pass1Phaser.relations(), relationsProcessed, true)
       .addRateCounter("features", writer::numFeaturesWritten)
-      .addFileSize(writer)
+      .addFileSizeAndRam(writer)
       .addRatePercentCounter("blocks", PASS1_BLOCKS.get(), blocksProcessed, false)
       .newLine()
       .addProcessStats()

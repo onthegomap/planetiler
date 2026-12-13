@@ -1,7 +1,7 @@
 package com.onthegomap.planetiler.worker;
 
-import static com.onthegomap.planetiler.util.Exceptions.throwFatalException;
 import static com.onthegomap.planetiler.util.CompletableFutures.joinFutures;
+import static com.onthegomap.planetiler.util.Exceptions.throwFatalException;
 
 import com.onthegomap.planetiler.collection.FeatureGroup;
 import com.onthegomap.planetiler.collection.IterableOnce;
@@ -256,7 +256,8 @@ public record WorkerPipeline<T>(
     public <O2> Bufferable<O2> addWorker(String name, int threads, WorkerStep<O, O2> step) {
       Builder<O> curr = this;
       return (queueName, size, batchSize, weigher, maxBatchWeight) -> {
-        var nextOutputQueue = new WorkQueue<O2>(prefix + "_" + queueName, size, batchSize, weigher, maxBatchWeight, stats);
+        var nextOutputQueue =
+          new WorkQueue<O2>(prefix + "_" + queueName, size, batchSize, weigher, maxBatchWeight, stats);
         var worker = new Worker(prefix + "_" + name, stats, threads,
           () -> step.run(outputQueue.threadLocalReader(), nextOutputQueue.threadLocalWriter()));
         return new Builder<>(prefix, name, curr, outputQueue, nextOutputQueue, worker, stats);
@@ -298,30 +299,24 @@ public record WorkerPipeline<T>(
       });
     }
 
-    /**
-     * Runs {@code handler} and when {@code inlineWrites} is true, writes features to temp storage directly from process
-     * threads, or when false collects writes to a smaller number of worker threads.
-     */
-    public WorkerPipeline<?> processAndWrite(boolean inlineWrites, int processThreads, int writeThreads,
-      FeatureGroup writer, WorkerStep<O, SortableFeature> handler) {
+    /** Runs {@code handler} in {@code processThreads} threads that each write features through their own writer. */
+    public WorkerPipeline<O> processAndWrite(int processThreads, FeatureGroup writer,
+      WorkerStep<O, SortableFeature> handler) {
+      return sinkTo("process", processThreads, prev -> {
+        try (var threadWriter = writer.writerForThread()) {
+          handler.run(prev, threadWriter);
+        }
+      });
+    }
 
-      if (inlineWrites) {
-        return sinkTo("process", processThreads, prev -> {
-          try (var threadWriter = writer.writerForThread()) {
-            handler.run(prev, threadWriter);
-          }
-        });
-      } else {
-        return addWorker("process", processThreads, handler)
-          .addBuffer("write_queue", 50_000, 1_000)
-          .sinkTo("write", writeThreads, prev -> {
-            try (var threadLocalWriter = writer.writerForThread()) {
-              for (var item : prev) {
-                threadLocalWriter.accept(item);
-              }
-            }
-          });
-      }
+    /**
+     * @deprecated each process thread writes its features itself now, use
+     *             {@link #processAndWrite(int, FeatureGroup, WorkerStep)}
+     */
+    @Deprecated(forRemoval = true)
+    public WorkerPipeline<O> processAndWrite(boolean inlineWrites, int processThreads, int writeThreads,
+      FeatureGroup writer, WorkerStep<O, SortableFeature> handler) {
+      return processAndWrite(processThreads, writer, handler);
     }
   }
 }

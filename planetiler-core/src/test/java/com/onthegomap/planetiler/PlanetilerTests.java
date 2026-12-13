@@ -2753,7 +2753,7 @@ class PlanetilerTests {
   @ParameterizedTest
   @ValueSource(strings = {
     "",
-    "--write-threads=2 --process-threads=2 --feature-read-threads=2 --threads=4",
+    "--process-threads=2 --threads=4",
     "--free-osm-after-read",
     "--compress-temp",
     "--osm-parse-node-bounds",
@@ -2777,6 +2777,7 @@ class PlanetilerTests {
     "--osm-test-path=monaco-latest.lz4.osm.pbf",
     "--parallel-tmp-io",
     "--read-sources-sequentially",
+    "--features-in-memory",
   })
   void testPlanetilerRunner(String args) throws Exception {
     // Test-only options are read through the same instance the run gets, so they don't count as unknown options.

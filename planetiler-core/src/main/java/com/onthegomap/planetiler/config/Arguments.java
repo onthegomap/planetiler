@@ -636,6 +636,21 @@ public class Arguments {
     failOnUnknownOptions();
   }
 
+  /**
+   * Accepts an option that no longer does anything, so commands and config files that still set it keep working, and
+   * warns once when it is set. {@code --help} doesn't list it.
+   *
+   * @param key    the option's name
+   * @param reason why it does nothing now, e.g. what replaced it
+   */
+  public void deprecated(String key, String reason) {
+    Value value = lookup(key, false);
+    String name = displayName(normalize(prefix + Key.parse(key).name()));
+    if (value != null && !DEFAULT_FROM_CALLER.equals(value.source()) && registry.warnedAbout.add("deprecated " + name)) {
+      UNTIMED_LOGGER.warn("Option {} is deprecated and does nothing: {}", name, reason);
+    }
+  }
+
   /** Stop logging argument values when they are read and return this instance. */
   public Arguments silence() {
     this.silent = true;
