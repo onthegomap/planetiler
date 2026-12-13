@@ -130,4 +130,28 @@ class StagedFeaturesTest {
     staged.release();
     assertEquals(List.of(), sortAndRead(staged));
   }
+
+  @Test
+  void testRepeatedValueArray() {
+    var staged = new StagedFeatures();
+    byte[] shared = {5, 6, 7};
+    List<SortableFeature> features = List.of(
+      new SortableFeature(3, shared),
+      new SortableFeature(1, shared),
+      new SortableFeature(2, shared),
+      new SortableFeature(2, new byte[]{1}),
+      new SortableFeature(4, shared)
+    );
+    assertEquals(sorted(features), stageAndSort(staged, features));
+    assertEquals(13, staged.valueBytes());
+
+    // after clear, the block holding the shared value gets overwritten, so it must be copied again
+    staged.clear();
+    List<SortableFeature> afterClear = List.of(
+      new SortableFeature(1, new byte[]{9, 9, 9, 9}),
+      new SortableFeature(2, shared),
+      new SortableFeature(0, shared)
+    );
+    assertEquals(sorted(afterClear), stageAndSort(staged, afterClear));
+  }
 }
