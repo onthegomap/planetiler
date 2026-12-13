@@ -227,7 +227,7 @@ final class SortedRuns implements DiskBacked, MemoryEstimator.HasEstimate {
     LongSummaryStatistics inFiles = runs.stream().filter(FileRun.class::isInstance).mapToLong(Run::bytes)
       .summaryStatistics();
     LongSummaryStatistics all = runs.stream().mapToLong(Run::bytes).summaryStatistics();
-    LOGGER.info("Sorted runs: {} in memory ({}), {} in files ({}), {} to {} each",
+    LOGGER.debug("Sorted runs: {} in memory ({}), {} in files ({}), {} to {} each",
       inMemory.getCount(),
       format.storage(inMemory.getSum()),
       inFiles.getCount(),

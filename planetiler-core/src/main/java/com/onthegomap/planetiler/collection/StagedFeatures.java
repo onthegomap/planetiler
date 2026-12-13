@@ -31,18 +31,26 @@ final class StagedFeatures {
   private long valueBytes = 0;
   private long[] keysSortBuffer = new long[0];
   private long[] refsSortBuffer = new long[0];
+  // when encoder passes same byte[] (ie. for ocean polygon fills), reuse the same value ref
+  private byte[] lastValue = null;
+  private long lastRef = -1;
 
   // TODO: add a way to stage a value written straight into the current block (e.g. by the msgpack encoder)
+  /** Stages a feature. {@code value} must not change after this call. */
   void add(long key, byte[] value) {
-    int recordBytes = Integer.BYTES + value.length;
-    if (currentBlock == null || positionInBlock + recordBytes > currentBlock.length) {
-      nextBlock(recordBytes);
+    if (value != lastValue) {
+      int recordBytes = Integer.BYTES + value.length;
+      if (currentBlock == null || positionInBlock + recordBytes > currentBlock.length) {
+        nextBlock(recordBytes);
+      }
+      INT.set(currentBlock, positionInBlock, value.length);
+      System.arraycopy(value, 0, currentBlock, positionInBlock + Integer.BYTES, value.length);
+      lastValue = value;
+      lastRef = ((long) currentBlockIndex << 32) | positionInBlock;
+      positionInBlock += recordBytes;
     }
-    INT.set(currentBlock, positionInBlock, value.length);
-    System.arraycopy(value, 0, currentBlock, positionInBlock + Integer.BYTES, value.length);
     keys.add(key);
-    refs.add(((long) currentBlockIndex << 32) | positionInBlock);
-    positionInBlock += recordBytes;
+    refs.add(lastRef);
     valueBytes += value.length;
   }
 
@@ -95,6 +103,8 @@ final class StagedFeatures {
     currentBlock = null;
     currentBlockIndex = -1;
     positionInBlock = 0;
+    lastValue = null;
+    lastRef = -1;
     valueBytes = 0;
     keys.clear();
     refs.clear();
