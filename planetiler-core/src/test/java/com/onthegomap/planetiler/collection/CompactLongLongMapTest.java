@@ -132,7 +132,7 @@ abstract class CompactLongLongMapTest extends LongLongMapTest {
   }
 
   @Test
-  void keysMustAscendBetweenFlushes() {
+  void keysMustAscendBetweenFinishBlocks() {
     try (var writer = map.newWriter()) {
       writer.put(10, 1);
       writer.finishBlock();
@@ -162,7 +162,7 @@ abstract class CompactLongLongMapTest extends LongLongMapTest {
   }
 
   @Test
-  void closeAndFlushTwice() {
+  void closeAndFinishBlockTwice() {
     var writer = map.newWriter();
     writer.put(1, 1);
     writer.close();

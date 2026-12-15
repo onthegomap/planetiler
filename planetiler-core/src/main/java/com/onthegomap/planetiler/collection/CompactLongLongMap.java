@@ -342,8 +342,7 @@ final class CompactLongLongMap implements LongLongMap {
     private final Directory directory;
     private final CompactBlock.Decoder decoder = new CompactBlock.Decoder();
     private final int slotMask;
-    // Slots cache the most-recently-decoded blocks by "slot" where slot i is the least-significant bits of the block ID
-
+    // Each slot holds the most recently decoded block whose number's low bits are the slot number.
     // alternate block ID and present bitmasks for each slot (2i: block ID, 2i+1: the block's present bitmask)
     private final long[] slotBlocksAndMasks;
     // slotRanges[i] contains the index of the range that slot i's block was decoded from

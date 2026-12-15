@@ -75,13 +75,14 @@ public class LongLongMapBench {
           throw new RuntimeException(e);
         }
         Random random = new Random(rnum);
+        var reader = map.newReader();
         try {
           long sum = 0;
           long b = 0;
           while (b == 0) {
             readCount.inc();
             long key = 1L + (Math.abs(random.nextLong()) % entries);
-            long value = map.get(key);
+            long value = reader.get(key);
             assert key + 1 == value : key + " value was " + value;
             sum += value;
           }

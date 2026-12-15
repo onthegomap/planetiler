@@ -11,8 +11,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -201,8 +201,8 @@ public abstract class LongLongMapTest {
 
   @Test
   @Timeout(10)
-  void testFlushedRangesFromParallelThreads() throws InterruptedException {
-    // like OsmReader pass 1: writers take turns writing ranges of keys, and flush after each
+  void testFinishedBlocksFromParallelThreads() throws InterruptedException {
+    // like OsmReader pass 1: writers take turns writing ranges of keys, and call finishBlock() after each
     int threads = 4;
     int rangeSize = 100;
     int ranges = 200;
@@ -235,18 +235,22 @@ public abstract class LongLongMapTest {
   protected void runInParallel(WriterTask... tasks) throws InterruptedException {
     var ready = new CyclicBarrier(tasks.length);
     List<Thread> threads = new ArrayList<>();
+    AtomicReference<Throwable> failure = new AtomicReference<>();
     for (var task : tasks) {
       threads.add(Thread.ofPlatform().start(() -> {
         try (var w = map.newWriter()) {
           ready.await();
           task.write(w);
-        } catch (InterruptedException | BrokenBarrierException e) {
-          throw new IllegalStateException(e);
+        } catch (Exception | AssertionError e) {
+          failure.compareAndSet(null, e);
         }
       }));
     }
     for (var thread : threads) {
       thread.join();
+    }
+    if (failure.get() != null) {
+      throw new AssertionError("writer failed", failure.get());
     }
   }
 

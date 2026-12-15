@@ -229,7 +229,7 @@ public record PlanetilerConfig(
       .nodeMapType(processing.getString(
         "nodemap_type",
         "node location index: " + Stream.of(LongLongMap.Type.values()).map(LongLongMap.Type::id)
-          .collect(Collectors.joining(", ")) + ", array only with --nodemap-storage=ram on machines with plenty of RAM",
+          .collect(Collectors.joining(", ")) + "; array is faster only with --nodemap-storage=ram on machines with plenty of RAM",
         LongLongMap.Type.COMPACT.id()))
       .nodeMapStorage(processing.getString(
         "nodemap_storage",
