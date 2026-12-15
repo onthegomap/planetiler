@@ -164,7 +164,7 @@ class PlanetilerTests {
       next.accept(OsmBlockSource.Block.of(osmElements.stream().filter(e -> e instanceof OsmElement.Way).toList()));
       next.accept(OsmBlockSource.Block.of(osmElements.stream().filter(e -> e instanceof OsmElement.Relation).toList()));
     };
-    var nodeMap = LongLongMap.newInMemorySortedTable();
+    var nodeMap = LongLongMap.newInMemory();
     var multipolygons = LongLongMultimap.newInMemoryReplaceableMultimap();
     try (var reader = new OsmReader("osm", () -> elems, nodeMap, multipolygons, profile, Stats.inMemory())) {
       reader.pass1(config);
@@ -1303,7 +1303,7 @@ class PlanetilerTests {
           next.accept(
             OsmBlockSource.Block.of(osmElements.stream().filter(e -> e instanceof OsmElement.Relation).toList()));
         };
-        var nodeMap = LongLongMap.newInMemorySortedTable();
+        var nodeMap = LongLongMap.newInMemory();
         var multipolygons = LongLongMultimap.newInMemoryReplaceableMultimap();
         try (var reader = new OsmReader("osm", () -> elems, nodeMap, multipolygons, profile, Stats.inMemory())) {
           // skip pass 1

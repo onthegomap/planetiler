@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * A map from sequential {@code long} keys to {@code long} values backed by {@link ByteBuffer ByteBuffers} segments
  * in-memory where key defines the segment and offset into that segment.
  */
-class ArrayLongLongMapRam implements LongLongMap.ParallelWrites {
+class ArrayLongLongMapRam implements LongLongMap {
 
   private final int segmentBits;
   private final long segmentMask;

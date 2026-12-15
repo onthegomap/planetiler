@@ -59,7 +59,7 @@ public class DeterminismFuzzer {
     // the array node map needs 8 bytes for every ID up to the largest node ID even for small extracts (~100GB with
     // today's OSM IDs) so only use it when asked to
     List<String> nodemapTypes = arguments.getList("nodemap_types", "node map types to choose from",
-      List.of("sparsearray", "sortedtable"));
+      List.of("compact"));
     int threads = arguments.threads();
     List<String> defaultArgs = monacoTestFiles();
     // uncomment to change default args:
@@ -102,7 +102,8 @@ public class DeterminismFuzzer {
     int threads = 2 + random.nextInt(2 * maxThreads - 1);
     String nodemapType = nodemapTypes.get(random.nextInt(nodemapTypes.size()));
     // array needs too much memory without mmap storage
-    String nodemapStorage = nodemapType.equals("array") || random.nextBoolean() ? "mmap" : "ram";
+    String nodemapStorage = nodemapType.equals("array") ? "mmap" :
+      List.of("mmap", "ram", "direct").get(random.nextInt(3));
     return List.of(
       "--threads=" + threads,
       "--process_threads=" + (1 + random.nextInt(threads)),

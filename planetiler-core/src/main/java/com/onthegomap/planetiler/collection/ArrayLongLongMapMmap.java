@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * During write phase, values are stored in a sliding window of {@link ByteBuffer ByteBuffers} and flushed to disk when
  * the segment slides out of the window. During read phase, the file is memory-mapped and read.
  */
-class ArrayLongLongMapMmap implements LongLongMap.ParallelWrites {
+class ArrayLongLongMapMmap implements LongLongMap {
   // Big-endian to match the heap ByteBuffers the writers fill.
   private static final ValueLayout.OfLong LONG = ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
 
@@ -143,6 +143,19 @@ class ArrayLongLongMapMmap implements LongLongMap.ParallelWrites {
   @Override
   public long get(long key) {
     initOnce();
+    return get(file, key);
+  }
+
+  @Override
+  public Reader newReader() {
+    initOnce();
+    // Holding the mapped file in a final variable skips get()'s volatile initialized check (~8-9 ns of a 30-40 ns
+    // read from page cache).
+    MemorySegment mapped = file;
+    return key -> get(mapped, key);
+  }
+
+  private static long get(MemorySegment file, long key) {
     long byteOffset = key << 3;
     if (byteOffset >= file.byteSize()) {
       return LongLongMap.MISSING_VALUE;
