@@ -95,19 +95,14 @@ public abstract class LongLongMapTest {
     put(50, 3);
     put(500, 4);
     put(505, 5);
-    assertEquals(Long.MIN_VALUE, get(0));
-    assertEquals(2, get(1));
-    assertEquals(Long.MIN_VALUE, get(2));
-    assertEquals(Long.MIN_VALUE, get(49));
-    assertEquals(3, get(50));
-    assertEquals(Long.MIN_VALUE, get(51));
-    assertEquals(Long.MIN_VALUE, get(300));
-    assertEquals(Long.MIN_VALUE, get(499));
-    assertEquals(4, get(500));
-    assertEquals(Long.MIN_VALUE, get(501));
-    assertEquals(5, get(505));
-    assertEquals(Long.MIN_VALUE, get(506));
-    assertEquals(Long.MIN_VALUE, get(1_000));
+    long missing = Long.MIN_VALUE;
+    long[][] keysAndValues = {
+      {0, missing}, {1, 2}, {2, missing}, {49, missing}, {50, 3}, {51, missing}, {300, missing}, {499, missing},
+      {500, 4}, {501, missing}, {505, 5}, {506, missing}, {1_000, missing}
+    };
+    for (long[] keyAndValue : keysAndValues) {
+      assertEquals(keyAndValue[1], get(keyAndValue[0]), "key " + keyAndValue[0]);
+    }
   }
 
   @Test
