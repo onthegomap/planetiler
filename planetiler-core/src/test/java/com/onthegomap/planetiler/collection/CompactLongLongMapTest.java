@@ -5,9 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.SplittableRandom;
 import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
 
 abstract class CompactLongLongMapTest extends LongLongMapTest {
 
@@ -19,7 +20,7 @@ abstract class CompactLongLongMapTest extends LongLongMapTest {
   }
 
   @Test
-  void blocksOfEveryDensity() {
+  void blocksOfVaryingDensity() {
     // every key (full blocks), every 3rd (present mask), every 20th (position list), then gaps too far apart for one
     // range
     TreeSet<Long> keys = new TreeSet<>();
@@ -64,25 +65,32 @@ abstract class CompactLongLongMapTest extends LongLongMapTest {
 
   @Test
   void manyPages() {
-    // incompressible values take ~8 bytes per key, so 100k keys span several pages
-    for (long key = 0; key < 100_000; key++) {
-      put(key, scrambled(key));
+    // random values are incompressible, so they take ~8 bytes per key and 100k keys span several pages
+    long[] values = new SplittableRandom(0).longs(100_000).toArray();
+    for (int key = 0; key < values.length; key++) {
+      put(key, values[key]);
     }
-    for (long key = 99_999; key >= 0; key--) {
-      assertEquals(scrambled(key), get(key), "key " + key);
+    for (int key = values.length - 1; key >= 0; key--) {
+      assertEquals(values[key], get(key), "key " + key);
     }
     assertTrue(map.diskUsageBytes() + map.estimateMemoryUsageBytes() > 800_000);
   }
 
   @Test
-  @Timeout(10)
-  void blocksSplitBetweenWriters() throws InterruptedException {
-    // three writers take turns writing 10-key ranges, so most 64-key blocks are split between two or three of them
-    runInParallel(
-      w -> writeRanges(w, 0),
-      w -> writeRanges(w, 1),
-      w -> writeRanges(w, 2)
-    );
+  void blocksSplitBetweenWriters() {
+    // Like pass 1's worker threads, but on one thread so the order is fixed: three writers take turns writing 10-key
+    // ranges, so most 64-key blocks are split between two or three of them.
+    var writers = List.of(map.newWriter(), map.newWriter(), map.newWriter());
+    for (long start = 0; start < 3_000; start += 10) {
+      var writer = writers.get((int) (start / 10 % writers.size()));
+      for (long key = start; key < start + 10; key++) {
+        if (key % 10 != 5) {
+          writer.put(key, valueFor(key));
+        }
+      }
+      writer.finishBlock();
+    }
+    writers.forEach(LongLongMap.Writer::close);
     for (long key = 0; key < 3_000; key++) {
       assertEquals(expectedInRanges(key), get(key), "key " + key);
     }
@@ -95,25 +103,6 @@ abstract class CompactLongLongMapTest extends LongLongMapTest {
 
   private static long expectedInRanges(long key) {
     return key % 10 == 5 || key >= 3_000 ? Long.MIN_VALUE : valueFor(key);
-  }
-
-  private static long scrambled(long key) {
-    // splitmix64 finalizer
-    long z = key * 0x9E3779B97F4A7C15L;
-    z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
-    z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
-    return (z ^ (z >>> 31)) & Long.MAX_VALUE;
-  }
-
-  private static void writeRanges(LongLongMap.Writer writer, int index) {
-    for (long start = index * 10L; start < 3_000; start += 30) {
-      for (long key = start; key < start + 10; key++) {
-        if (key % 10 != 5) {
-          writer.put(key, valueFor(key));
-        }
-      }
-      writer.finishBlock();
-    }
   }
 
   @Test

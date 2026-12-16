@@ -149,8 +149,7 @@ class ArrayLongLongMapMmap implements LongLongMap {
   @Override
   public Reader newReader() {
     initOnce();
-    // Holding the mapped file in a final variable skips get()'s volatile initialized check (~8-9 ns of a 30-40 ns
-    // read from page cache).
+    // Store volatile file in local variable so reads can be much faster
     MemorySegment mapped = file;
     return key -> get(mapped, key);
   }

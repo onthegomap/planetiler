@@ -20,16 +20,16 @@ final class CompactBlock {
   //   - if count < 8: one byte per present key with its position in the block (0-63)
   //   - if count is 8-63: an 8-byte mask with bit i set if the key at position i is present
   //   - if count = 64: nothing, every key is present
-  // - first value (8 bytes): x and y as they are, one little-endian long
+  // - first value (8 bytes): first x and y value in the block
   // - rest of the x coordinates: each one's difference from the one before, zigzag-encoded so small negative
   //   differences become small positive numbers, then stored in the OptPFD variant (Yan, Ding and Suel 2009) of
   //   "patched frame of reference" (PFOR, Zukowski et al. 2006):
-  //   - width (1 byte): the number of low bits stored for every difference, chosen to make the block smallest
-  //   - exceptions (1 byte): the number of differences that need more bits than that
-  //   - differences: the low "width" bits of each one, bit-packed in order
+  //   - width (1 byte): the number of low bits stored for every value (delta)
+  //   - exceptions (1 byte): the number of values that need more bits than that
+  //   - differences: the low "width" bits of each value, bit-packed in order
   //   - then if there are exceptions:
   //     - exception width (1 byte): the number of extra high bits each exception needs
-  //     - positions (1 byte each): the index of each exception among the differences (0-62)
+  //     - positions (1 byte each): the index of each exception
   //     - high bits: the extra high bits of each exception, bit-packed in order
   // - rest of the y coordinates: same format as x
   //
@@ -42,9 +42,6 @@ final class CompactBlock {
    * packing all 63 differences at 32 bits.
    */
   static final int MAX_BYTES = 1 + 8 + 8 + 2 * (2 + 63 * 4);
-  // A position list is smaller than the 8-byte mask for fewer than 8 keys.
-  private static final int POSITIONS_BELOW = 8;
-  private static final int KEYS = 64;
 
   private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
   private static final VarHandle INT_LE = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
@@ -60,13 +57,13 @@ final class CompactBlock {
     int count = Long.bitCount(presentMask);
     int pos = position;
     out[pos++] = (byte) count;
-    if (count < POSITIONS_BELOW) {
-      for (int key = 0; key < KEYS; key++) {
+    if (count < 8) {
+      for (int key = 0; key < 64; key++) {
         if ((presentMask & (1L << key)) != 0) {
           out[pos++] = (byte) key;
         }
       }
-    } else if (count < KEYS) {
+    } else if (count < 64) {
       LONG_LE.set(out, pos, presentMask);
       pos += 8;
     } else {
@@ -139,7 +136,7 @@ final class CompactBlock {
   /** Decodes blocks into a reused buffer, so each reading thread needs its own. */
   static final class Decoder {
     // Sharing an instance across all decodes within a thread makes reads 10-15% faster.
-    private final int[] zigzag = new int[2 * KEYS];
+    private final int[] zigzag = new int[2 * 64];
 
     /**
      * Decodes the block at {@code position} of {@code page} into {@code out}, starting at {@code outOffset}, and
@@ -150,12 +147,12 @@ final class CompactBlock {
       long pos = position;
       int count = Byte.toUnsignedInt(page.get(ValueLayout.JAVA_BYTE, pos++));
       long presentMask;
-      if (count < POSITIONS_BELOW) {
+      if (count < 8) {
         presentMask = 0;
         for (int i = 0; i < count; i++) {
           presentMask |= 1L << page.get(ValueLayout.JAVA_BYTE, pos++);
         }
-      } else if (count < KEYS) {
+      } else if (count < 64) {
         presentMask = page.get(LONG, pos);
         pos += 8;
       } else {
@@ -167,12 +164,12 @@ final class CompactBlock {
       int deltas = count - 1;
       if (deltas > 0) {
         pos = decodeCoordinate(page, pos, deltas, zigzag, 0);
-        decodeCoordinate(page, pos, deltas, zigzag, KEYS);
+        decodeCoordinate(page, pos, deltas, zigzag, 64);
         int x = (int) (first >>> 32);
         int y = (int) first;
         for (int i = 0; i < deltas; i++) {
           x += unzigzag(zigzag[i]);
-          y += unzigzag(zigzag[KEYS + i]);
+          y += unzigzag(zigzag[64 + i]);
           out[outOffset + 1 + i] = ((long) x << 32) | Integer.toUnsignedLong(y);
         }
       }

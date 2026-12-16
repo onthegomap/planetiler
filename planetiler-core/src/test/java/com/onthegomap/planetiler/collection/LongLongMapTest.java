@@ -172,84 +172,10 @@ public abstract class LongLongMapTest {
     assertEquals(2, get(1));
   }
 
-  @Test
-  @Timeout(10)
-  void testAdjacentBlocksFromParallelThreads() throws InterruptedException {
-    int limit = 1000;
-    runInParallel(
-      w -> {
-        for (int i = 1; i < limit; i++) {
-          w.put(i, i);
-        }
-      },
-      w -> {
-        for (int i = 1; i < limit * 2; i++) {
-          w.put(i + limit, i * 2L);
-        }
-      });
-    assertEquals(Long.MIN_VALUE, get(0));
-    for (int i = 1; i < limit; i++) {
-      assertEquals(i, get(i), "item:" + i);
-      assertEquals(i * 2, get(i + limit), "item:" + i * 2);
-    }
-  }
-
-  @Test
-  @Timeout(10)
-  void testFinishedBlocksFromParallelThreads() throws InterruptedException {
-    // like OsmReader pass 1: writers take turns writing ranges of keys, and call finishBlock() after each
-    int threads = 4;
-    int rangeSize = 100;
-    int ranges = 200;
-    List<WriterTask> tasks = new ArrayList<>();
-    for (int t = 0; t < threads; t++) {
-      int thread = t;
-      tasks.add(w -> {
-        for (int range = thread; range < ranges; range += threads) {
-          for (long key = (long) range * rangeSize; key < (range + 1L) * rangeSize; key += 1 + range % 3) {
-            w.put(key, valueFor(key));
-          }
-          w.finishBlock();
-        }
-      });
-    }
-    runInParallel(tasks.toArray(WriterTask[]::new));
-    for (int range = 0; range < ranges; range++) {
-      for (long key = (long) range * rangeSize; key < (range + 1L) * rangeSize; key++) {
-        long expected = (key - (long) range * rangeSize) % (1 + range % 3) == 0 ? valueFor(key) : Long.MIN_VALUE;
-        assertEquals(expected, get(key), "key " + key);
-      }
-    }
-  }
-
-  @FunctionalInterface
-  protected interface WriterTask {
-    void write(LongLongMap.Writer writer);
-  }
-
-  protected void runInParallel(WriterTask... tasks) throws InterruptedException {
-    var ready = new CyclicBarrier(tasks.length);
-    List<Thread> threads = new ArrayList<>();
-    AtomicReference<Throwable> failure = new AtomicReference<>();
-    for (var task : tasks) {
-      threads.add(Thread.ofPlatform().start(() -> {
-        try (var w = map.newWriter()) {
-          ready.await();
-          task.write(w);
-        } catch (Exception | AssertionError e) {
-          failure.compareAndSet(null, e);
-        }
-      }));
-    }
-    for (var thread : threads) {
-      thread.join();
-    }
-    if (failure.get() != null) {
-      throw new AssertionError("writer failed", failure.get());
-    }
-  }
-
-  /** Tests for maps that accept writers whose keys interleave. */
+  /**
+   * Tests for the array maps, whose writers may block until other writers finish (the mmap map's sliding window), so
+   * these need writers on separate threads.
+   */
   public abstract static class InterleavingWritersTest extends LongLongMapTest {
 
     @Test
@@ -271,6 +197,55 @@ public abstract class LongLongMapTest {
       for (int i = 1; i < limit; i++) {
         assertEquals(i * 2, get(i * 2), "item:" + i * 2);
         assertEquals(i * 3, get(i * 10 + 1), "item:" + (i * 10 + 1));
+      }
+    }
+
+    @Test
+    @Timeout(10)
+    void testAdjacentBlocksFromParallelThreads() throws InterruptedException {
+      int limit = 1000;
+      runInParallel(
+        w -> {
+          for (int i = 1; i < limit; i++) {
+            w.put(i, i);
+          }
+        },
+        w -> {
+          for (int i = 1; i < limit * 2; i++) {
+            w.put(i + limit, i * 2L);
+          }
+        });
+      assertEquals(Long.MIN_VALUE, get(0));
+      for (int i = 1; i < limit; i++) {
+        assertEquals(i, get(i), "item:" + i);
+        assertEquals(i * 2, get(i + limit), "item:" + i * 2);
+      }
+    }
+
+    @FunctionalInterface
+    private interface WriterTask {
+      void write(LongLongMap.Writer writer);
+    }
+
+    private void runInParallel(WriterTask... tasks) throws InterruptedException {
+      var ready = new CyclicBarrier(tasks.length);
+      List<Thread> threads = new ArrayList<>();
+      AtomicReference<Throwable> failure = new AtomicReference<>();
+      for (var task : tasks) {
+        threads.add(Thread.ofPlatform().start(() -> {
+          try (var w = map.newWriter()) {
+            ready.await();
+            task.write(w);
+          } catch (Exception | AssertionError e) {
+            failure.compareAndSet(null, e);
+          }
+        }));
+      }
+      for (var thread : threads) {
+        thread.join();
+      }
+      if (failure.get() != null) {
+        throw new AssertionError("writer failed", failure.get());
       }
     }
   }

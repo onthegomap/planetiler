@@ -44,7 +44,7 @@ class CompactBlockTest {
   void differencesOfEveryWidth(int width) {
     long[] values = new long[64];
     for (int i = 1; i < 64; i++) {
-      // mostly small differences with a few at the full width (exceptions), in opposite directions per half
+      // mostly small differences with a few at the full width (exceptions), in opposite directions per coordinate
       int big = (int) ((1L << width) - 1) >>> 1;
       int delta = i % 9 == 0 ? big : i % 3;
       int high = (int) (values[i - 1] >>> 32) + (i % 2 == 0 ? delta : -delta);
