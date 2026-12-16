@@ -12,8 +12,10 @@ import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.reader.SourceFeature;
 import com.onthegomap.planetiler.stats.Stats;
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -1142,5 +1144,54 @@ class OsmReaderTest {
 
     assertFalse(f instanceof SplitWay, f.getClass().getSimpleName());
     assertFalse(f instanceof FullWay, f.getClass().getSimpleName());
+  }
+
+  @Test
+  void testWayGeometryFromAnotherThreadDoesNotUseOwnersReader() throws Exception {
+    // Fails if a reader is used from a thread other than the one that created it, since readers may cache state.
+    LongLongMap threadCheckingMap = new LongLongMap() {
+      @Override
+      public Writer newWriter() {
+        return nodeMap.newWriter();
+      }
+
+      @Override
+      public long get(long key) {
+        return nodeMap.get(key);
+      }
+
+      @Override
+      public Reader newReader() {
+        Thread creator = Thread.currentThread();
+        Reader reader = nodeMap.newReader();
+        return key -> {
+          assertSame(creator, Thread.currentThread(), "reader used from another thread");
+          return reader.get(key);
+        };
+      }
+
+      @Override
+      public void close() throws IOException {
+        nodeMap.close();
+      }
+    };
+    OsmReader reader = new OsmReader("osm", () -> osmSource, threadCheckingMap, multipolygons, profile, stats);
+    var node1 = node(1, 0.5, 0.5);
+    var node2 = node(2, 0.75, 0.75);
+    var way = new OsmElement.Way(3, Map.of("key", "value"), LongArrayList.from(1, 2));
+    processPass1Block(reader, List.of(node1, node2, way));
+    var nodeLocations = reader.newNodeLocationProvider();
+    SourceFeature ownerFeature = reader.processWayPass2(way, nodeLocations);
+    SourceFeature otherThreadFeature = reader.processWayPass2(way, nodeLocations);
+
+    var otherThreadGeometry = CompletableFuture.supplyAsync(() -> {
+      try {
+        return otherThreadFeature.line();
+      } catch (GeometryException e) {
+        throw new IllegalStateException(e);
+      }
+    }).get();
+
+    assertSameNormalizedFeature(newLineString(0.5, 0.5, 0.75, 0.75), ownerFeature.line(), otherThreadGeometry);
   }
 }

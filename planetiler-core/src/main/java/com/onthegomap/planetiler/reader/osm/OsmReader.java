@@ -913,13 +913,21 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
 
   /**
    * A thin layer on top of {@link LongLongMap} that decodes node locations stored as {@code long} values.
+   * <p>
+   * Safe to use from any thread: the thread that created it reads through a {@link LongLongMap.Reader} that caches
+   * recently decoded values, and other threads read from the map directly.
    */
   private class NodeDbLocationProvider implements NodeLocationProvider {
-    private final LongLongMap.Reader nodes = nodeLocationDb.newReader();
+    private final Thread owner = Thread.currentThread();
+    private final LongLongMap.Reader ownerReader = nodeLocationDb.newReader();
+
+    private LongLongMap.Reader reader() {
+      return Thread.currentThread() == owner ? ownerReader : nodeLocationDb::get;
+    }
 
     @Override
     public Coordinate getCoordinate(long id) {
-      long encoded = nodes.get(id);
+      long encoded = reader().get(id);
       if (encoded == LongLongMap.MISSING_VALUE) {
         throw new IllegalArgumentException("Missing location for node: " + id);
       }
@@ -928,6 +936,7 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
 
     @Override
     public CoordinateSequence getWayGeometry(LongArrayList nodeIds) {
+      var nodes = reader();
       int num = nodeIds.size();
       CoordinateSequence seq = new PackedCoordinateSequence.Double(nodeIds.size(), 2, 0);
 
