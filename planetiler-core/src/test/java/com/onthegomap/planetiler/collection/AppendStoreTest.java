@@ -129,28 +129,4 @@ abstract class AppendStoreTest {
     }
   }
 
-  static class MMapSmallLongTest extends LongsTest {
-
-    @BeforeEach
-    void setup(@TempDir Path path) {
-      this.store = new AppendStore.SmallLongs(
-        i -> new AppendStoreMmap.Ints(path.resolve("smalllongs" + i), true));
-    }
-  }
-
-  static class RamSmallLongTest extends LongsTest {
-
-    @BeforeEach
-    void setup() {
-      this.store = new AppendStore.SmallLongs(i -> new AppendStoreRam.Ints(false, 4 << 2));
-    }
-  }
-
-  static class DirectSmallLongTest extends LongsTest {
-
-    @BeforeEach
-    void setup() {
-      this.store = new AppendStore.SmallLongs(i -> new AppendStoreRam.Ints(true, 4 << 2));
-    }
-  }
 }

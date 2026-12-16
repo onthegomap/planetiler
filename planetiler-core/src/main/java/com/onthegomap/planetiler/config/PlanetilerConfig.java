@@ -229,8 +229,8 @@ public record PlanetilerConfig(
       .nodeMapType(processing.getString(
         "nodemap_type",
         "node location index: " + Stream.of(LongLongMap.Type.values()).map(LongLongMap.Type::id)
-          .collect(Collectors.joining(", ")) + "; array for the planet",
-        LongLongMap.Type.SPARSE_ARRAY.id()))
+          .collect(Collectors.joining(", ")) + "; array is faster only with --nodemap-storage=ram on machines with plenty of RAM",
+        LongLongMap.Type.COMPACT.id()))
       .nodeMapStorage(processing.getString(
         "nodemap_storage",
         "node location index storage: " + Stream.of(Storage.values()).map(Storage::id)
@@ -238,7 +238,7 @@ public record PlanetilerConfig(
         defaultTempStorage))
       .nodeMapMadvise(processingAdvanced.getBoolean(
         "nodemap_madvise",
-        "use linux madvise(random) for node locations",
+        "use linux madvise(random) for node locations (array only)",
         defaultMadvise))
       .multipolygonGeometryStorage(processingAdvanced.getString(
         "multipolygon_geometry_storage",
@@ -305,7 +305,8 @@ public record PlanetilerConfig(
         "tile_warning_size_mb",
         "maximum size in megabytes of a tile to emit a warning about",
         1d) * 1024 * 1024))
-      .color(logging.getBooleanObject("color", "color the output (default: in a terminal or on CI, unless NO_COLOR or TERM=dumb is set)"))
+      .color(logging.getBooleanObject("color",
+        "color the output (default: in a terminal or on CI, unless NO_COLOR or TERM=dumb is set)"))
       .keepUnzippedSources(arguments.getBoolean(
         ArgumentGroup.SOURCES,
         "keep_unzipped",

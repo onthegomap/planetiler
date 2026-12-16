@@ -1,6 +1,5 @@
 package com.onthegomap.planetiler.reader.osm;
 
-import static com.onthegomap.planetiler.util.CompletableFutures.joinFutures;
 import static com.onthegomap.planetiler.util.MemoryEstimator.estimateSize;
 
 import com.carrotsearch.hppc.IntArrayList;
@@ -22,7 +21,6 @@ import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.reader.SourceFeature;
 import com.onthegomap.planetiler.render.FeatureRenderer;
 import com.onthegomap.planetiler.stats.Counter;
-import com.onthegomap.planetiler.stats.ProcessInfo;
 import com.onthegomap.planetiler.stats.ProgressLoggers;
 import com.onthegomap.planetiler.stats.Stats;
 import com.onthegomap.planetiler.util.Format;
@@ -30,8 +28,6 @@ import com.onthegomap.planetiler.util.MemoryEstimator;
 import com.onthegomap.planetiler.util.RepeatedErrorLogger;
 import com.onthegomap.planetiler.util.ResourceUsage;
 import com.onthegomap.planetiler.worker.Distributor;
-import com.onthegomap.planetiler.worker.WeightedHandoffQueue;
-import com.onthegomap.planetiler.worker.WorkQueue;
 import com.onthegomap.planetiler.worker.WorkerPipeline;
 import java.io.Closeable;
 import java.io.IOException;
@@ -41,7 +37,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -162,8 +157,13 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
    */
   public void pass1(PlanetilerConfig config) {
     var timer = stats.startStage("osm_pass1");
-    var pipeline = WorkerPipeline.start("osm_pass1", stats);
-    CompletableFuture<?> done;
+    int threads = config.threads();
+    int parseThreads = Math.max(1, threads < 8 ? threads : (threads - 1));
+    pass1Phaser.registerWorkers(parseThreads);
+    var pipeline = WorkerPipeline.start("osm_pass1", stats)
+      .fromGenerator("read", osmBlockSource::forEachBlock)
+      .addBuffer("pbf_blocks", parseThreads * 2)
+      .sinkTo("process", parseThreads, this::processPass1Blocks);
 
     var loggers = ProgressLoggers.create()
       .addRateCounter("nodes", pass1Phaser::nodes, true)
@@ -174,68 +174,9 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
       .newLine()
       .addProcessStats()
       .addInMemoryObject("hppc", this)
-      .newLine();
-    int threads = config.threads();
-
-    if (nodeLocationDb instanceof LongLongMap.ParallelWrites) {
-      // If the node location writer supports parallel writes, then parse, process, and write node locations from worker threads
-      int parseThreads = Math.max(1, threads < 8 ? threads : (threads - 1));
-      pass1Phaser.registerWorkers(parseThreads);
-      var parallelPipeline = pipeline
-        .fromGenerator("read", osmBlockSource::forEachBlock)
-        .addBuffer("pbf_blocks", parseThreads * 2)
-        .sinkTo("process", parseThreads, this::processPass1Blocks);
-      loggers.addPipelineStats(parallelPipeline);
-      done = parallelPipeline.done();
-    } else {
-      // If the node location writer requires sequential writes, then the reader hands off the block to workers
-      // and a handle that the result will go on to the single-threaded writer, and the writer emits new nodes when
-      // they are ready
-      int parseThreads = Math.max(1, threads < 8 ? threads : (threads - 2));
-      int pendingBlocks = parseThreads * 2;
-      // Each worker will hand off finished elements to the single process thread. A Future<List<OsmElement>> would result
-      // in too much memory usage/GC so use a WeightedHandoffQueue instead which will fill up with lightweight objects
-      // like nodes without any tags, but limit the number of pending heavy entities like relations
-      int handoffQueueBatches = Math.max(
-        10,
-        (int) (100d * ProcessInfo.getMaxMemoryBytes() / 20_000_000_000d)
-      );
-      record BlockWithResult(OsmBlockSource.Block block, WeightedHandoffQueue<OsmElement> result) {}
-      pass1Phaser.registerWorkers(1);
-      var parsedBatches = new WorkQueue<WeightedHandoffQueue<OsmElement>>("elements", pendingBlocks, 1, stats);
-      var readBranch = pipeline
-        .<BlockWithResult>fromGenerator("read", next -> {
-          var parsedBatchEnqueuer = parsedBatches.threadLocalWriter();
-          osmBlockSource.forEachBlock((block) -> {
-            WeightedHandoffQueue<OsmElement> result = new WeightedHandoffQueue<>(handoffQueueBatches, 10_000);
-            parsedBatchEnqueuer.accept(result);
-            next.accept(new BlockWithResult(block, result));
-          });
-          parsedBatches.close();
-        })
-        .addBuffer("pbf_blocks", pendingBlocks)
-        .sinkToConsumer("parse", parseThreads, block -> {
-          for (var element : block.block.decodeElements()) {
-            if (element instanceof OsmElement.Node node) {
-              // pre-compute encoded location in worker threads since it is fairly expensive and should be done in parallel
-              node.encodedLocation();
-            }
-            block.result.accept(element, element.cost());
-          }
-          block.result.close();
-        });
-
-      var processBranch = pipeline
-        .readFromQueue(parsedBatches)
-        .sinkTo("process", 1, this::processPass1Blocks);
-
-      loggers
-        .addPipelineStats(readBranch)
-        .addPipelineStats(processBranch);
-      done = joinFutures(readBranch.done(), processBranch.done());
-    }
-
-    loggers.awaitAndLog(done, config.logInterval());
+      .newLine()
+      .addPipelineStats(pipeline);
+    loggers.awaitAndLog(pipeline.done(), config.logInterval());
 
     LOGGER.debug("Processed " + FORMAT.integer(PASS1_BLOCKS.get()) + " blocks:");
     pass1Phaser.printSummary();
@@ -318,6 +259,7 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
             }
           }
         }
+        nodeWriter.finishBlock();
         PASS1_BLOCKS.inc();
       }
       phases.close();
@@ -468,20 +410,16 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
     long nodes = estimateNumNodes(osmFileSize);
     long maxNodeId = estimateMaxNodeId(osmFileSize);
 
-    // sparsearray and sortedtable keep ~4 bytes per 256-ID chunk that has nodes, plus ~210 bytes per 131,072-ID page
-    // that has nodes: dense on the planet, but on an extract each node may be in its own chunk and page
-    long inMemoryIndex = Math.min(nodes, maxNodeId / 256) * 4 + Math.min(nodes, maxNodeId / 131_072) * 210;
-
     ResourceUsage check = new ResourceUsage("nodemap");
 
     return switch (type) {
       case NOOP -> check;
-      case SPARSE_ARRAY -> check.addMemory(inMemoryIndex, "sparsearray node location in-memory index")
-        .add(path, storage, 9 * nodes, "sparsearray node location cache");
-      case SORTED_TABLE -> check.addMemory(inMemoryIndex, "sortedtable node location in-memory index")
-        .add(path, storage, 12 * nodes, "sortedtable node location cache");
+      // ~4.1 bytes per node on the planet and 4.4 on Massachusetts, plus 1 MB for small extracts, whose sparser node
+      // ids compress less (Monaco: 5.7), and a directory of ~30 bytes per few thousand nodes on the heap
+      case COMPACT -> check.addMemory(nodes / 100, "compact node location directory")
+        .add(path, storage, nodes * 9 / 2 + (1 << 20), "compact node location cache");
       case ARRAY -> check.add(path, storage, 8 * maxNodeId,
-        "array node location cache (switch to sparsearray to reduce size)");
+        "array node location cache (switch to compact to reduce size)");
     };
   }
 
@@ -975,12 +913,21 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
 
   /**
    * A thin layer on top of {@link LongLongMap} that decodes node locations stored as {@code long} values.
+   * <p>
+   * Safe to use from any thread: the thread that created it reads through a {@link LongLongMap.Reader} that caches
+   * recently decoded values, and other threads read from the map directly.
    */
   private class NodeDbLocationProvider implements NodeLocationProvider {
+    private final Thread owner = Thread.currentThread();
+    private final LongLongMap.Reader ownerReader = nodeLocationDb.newReader();
+
+    private LongLongMap.Reader reader() {
+      return Thread.currentThread() == owner ? ownerReader : nodeLocationDb::get;
+    }
 
     @Override
     public Coordinate getCoordinate(long id) {
-      long encoded = nodeLocationDb.get(id);
+      long encoded = reader().get(id);
       if (encoded == LongLongMap.MISSING_VALUE) {
         throw new IllegalArgumentException("Missing location for node: " + id);
       }
@@ -989,11 +936,12 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
 
     @Override
     public CoordinateSequence getWayGeometry(LongArrayList nodeIds) {
+      var nodes = reader();
       int num = nodeIds.size();
       CoordinateSequence seq = new PackedCoordinateSequence.Double(nodeIds.size(), 2, 0);
 
       for (int i = 0; i < num; i++) {
-        long encoded = nodeLocationDb.get(nodeIds.get(i));
+        long encoded = nodes.get(nodeIds.get(i));
         if (encoded == LongLongMap.MISSING_VALUE) {
           throw new IllegalArgumentException("Missing location for node: " + nodeIds.get(i));
         }

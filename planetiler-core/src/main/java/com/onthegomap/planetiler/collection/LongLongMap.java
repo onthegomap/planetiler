@@ -4,9 +4,13 @@ import com.onthegomap.planetiler.util.DiskBacked;
 import com.onthegomap.planetiler.util.MemoryEstimator;
 import java.io.Closeable;
 import java.nio.file.Path;
+import org.slf4j.LoggerFactory;
 
 /**
  * A map that stores a single {@code long} value for each OSM node.
+ * <p>
+ * Many threads write at once, each through its own {@link #newWriter()}, then once every writer is closed many threads
+ * read at once, each through its own {@link #newReader()}.
  * <p>
  * See {@link Type} for the available map implementations and {@link Storage} for the available storage implementations.
  */
@@ -26,7 +30,7 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
    * @param name    name of the {@link Type} implementation to use
    * @param storage name of the {@link Storage} implementation to use
    * @param path    where to store data (if mmap)
-   * @param madvise whether to use linux madvise random to improve read performance
+   * @param madvise whether to use linux madvise random to improve read performance (array only)
    * @return A longlong map instance
    * @throws IllegalArgumentException if {@code name} or {@code storage} is not valid
    */
@@ -45,27 +49,33 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
   static LongLongMap from(Type type, Storage storage, Storage.Params params) {
     return switch (type) {
       case NOOP -> noop();
-      case SPARSE_ARRAY -> new SparseArrayLongLongMap(AppendStore.Longs.create(storage, params));
-      case SORTED_TABLE -> new SortedTableLongLongMap(
-        new AppendStore.SmallLongs(i -> AppendStore.Ints.create(storage, params.resolve("keys-" + i))),
-        AppendStore.Longs.create(storage, params.resolve("values"))
-      );
+      case COMPACT -> new CompactLongLongMap(PageStore.create(storage, params));
       case ARRAY -> switch (storage) {
-          case MMAP -> new ArrayLongLongMapMmap(params.path(), params.madvise());
-          case RAM -> new ArrayLongLongMapRam(false);
-          case DIRECT -> new ArrayLongLongMapRam(true);
-        };
+        case MMAP -> new ArrayLongLongMapMmap(params.path(), params.madvise());
+        case RAM -> new ArrayLongLongMapRam(false);
+        case DIRECT -> new ArrayLongLongMapRam(true);
+      };
     };
   }
 
-  /** Returns a new long map using {@link Type#SORTED_TABLE} and {@link Storage#RAM}. */
+  /** Returns a new long map using {@link Type#COMPACT} and {@link Storage#RAM}. */
+  static LongLongMap newInMemory() {
+    return from(Type.COMPACT, Storage.RAM, new Storage.Params(Path.of("."), false));
+  }
+
+  /**
+   * Returns a new long map using {@link Type#COMPACT} and {@link Storage#RAM}.
+   *
+   * @deprecated use {@link #newInMemory()}, the sorted table map was replaced by {@link Type#COMPACT}
+   */
+  @Deprecated(forRemoval = true)
   static LongLongMap newInMemorySortedTable() {
-    return from(Type.SORTED_TABLE, Storage.RAM, new Storage.Params(Path.of("."), false));
+    return newInMemory();
   }
 
   /** Returns a longlong map that stores no data and throws on read */
   static LongLongMap noop() {
-    return new ParallelWrites() {
+    return new LongLongMap() {
       @Override
       public Writer newWriter() {
         return (key, value) -> {
@@ -93,8 +103,20 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
   /**
    * Returns the value for {@code key}. Safe to be called by multiple threads after all values have been written. After
    * the first read, all writes will fail.
+   * <p>
+   * For many reads from one thread, {@link #newReader()} may be much faster.
    */
   long get(long key);
+
+  /**
+   * Returns a {@link Reader} that a single thread can use to read from this map after all values have been written.
+   * <p>
+   * Readers may keep state between reads (e.g. a cache of decoded values), so lookups of nearby keys in a row are
+   * fastest. After the first reader is created, all writes will fail.
+   */
+  default Reader newReader() {
+    return this::get;
+  }
 
   @Override
   default long diskUsageBytes() {
@@ -120,31 +142,22 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
     NOOP("noop"),
 
     /**
-     * Store an ordered list of keys, and an ordered list of values, and on read do a binary search on keys to find the
-     * index of the value to read.
+     * Stores values compressed in blocks of 64 consecutive keys, using ~4-5 bytes per node location on OSM data however
+     * large the node ids get, with parallel writes.
      * <p>
-     * Uses exactly 12 bytes per value stored so is ideal for small extracts.
+     * The best choice for any input size up to the planet, unless the machine has enough RAM for {@link #ARRAY}.
      * <p>
-     * NOTE: Requires ordered writes from a single thread.
+     * NOTE: Requires input sorted by key, so that each writer's keys between {@link Writer#finishBlock()} calls don't
+     * interleave with other writers' keys.
      */
-    SORTED_TABLE("sortedtable"),
-
-    /**
-     * Stores values in many small arrays indexed by key, compressing large ranges from the key space.
-     * <p>
-     * Uses around ~9 bytes per value stored as the input approaches full planet size. Ideal for full-planet imports
-     * when you want to use as little memory as possible.
-     * <p>
-     * NOTE: Requires ordered writes from a single thread.
-     */
-    SPARSE_ARRAY("sparsearray"),
+    COMPACT("compact"),
 
     /**
      * Stores values in indexed by key, without compressing unused ranges from the key space so that writes can be done
      * from multiple threads in parallel.
      * <p>
-     * Uses exactly {@code maxNodeId * 8} bytes. Suitable only for full-planet imports that use {@link Storage#MMAP}
-     * storage or have plenty of extra RAM.
+     * Uses exactly {@code maxNodeId * 8} bytes. Fastest when that fits in RAM ({@link Storage#RAM} or
+     * {@link Storage#DIRECT} on machines with plenty of memory).
      */
     ARRAY("array");
 
@@ -156,12 +169,20 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
 
     /**
      * Returns the type associated with {@code id} or throws {@link IllegalArgumentException} if no match is found.
+     * <p>
+     * The removed {@code sparsearray} and {@code sortedtable} types return {@link #COMPACT}, with a warning.
      */
     public static Type from(String id) {
+      String trimmed = id.trim();
       for (Type value : values()) {
-        if (value.id.equalsIgnoreCase(id.trim())) {
+        if (value.id.equalsIgnoreCase(trimmed)) {
           return value;
         }
+      }
+      if (trimmed.equalsIgnoreCase("sparsearray") || trimmed.equalsIgnoreCase("sortedtable")) {
+        LoggerFactory.getLogger(LongLongMap.class)
+          .warn("--nodemap-type={} was removed, using --nodemap-type={} instead", trimmed, COMPACT.id);
+        return COMPACT;
       }
       throw new IllegalArgumentException("Unexpected long long map type: " + id);
     }
@@ -180,22 +201,23 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
      */
     void put(long key, long value);
 
+    /**
+     * Marks the end of a group of keys: keys written after this call may be lower than the ones before it, and other
+     * writers may write keys between them.
+     * <p>
+     * The keys each writer writes between two calls must not interleave with keys from other writers.
+     */
+    default void finishBlock() {}
+
     @Override
     default void close() {}
   }
 
-  /** Implementations that only support sequential writes from a single thread. */
-  interface SequentialWrites extends LongLongMap {
+  /** A handle for a single thread to read from this map. */
+  @FunctionalInterface
+  interface Reader {
 
-    void put(long key, long value);
-
-    @Override
-    default Writer newWriter() {
-      return this::put;
-    }
+    /** Returns the value for {@code key}, or {@link #MISSING_VALUE} if there is none. Not thread safe! */
+    long get(long key);
   }
-
-  /** Implementations that support parallel writes from multiple threads. */
-  interface ParallelWrites extends LongLongMap {}
-
 }

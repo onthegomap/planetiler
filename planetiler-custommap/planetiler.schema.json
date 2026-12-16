@@ -244,9 +244,8 @@
             },
             {
               "enum": [
+                "compact",
                 "array",
-                "sparsearray",
-                "sortedtable",
                 "noop"
               ]
             }

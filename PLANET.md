@@ -69,8 +69,8 @@ java -Xmx20g \
   `# Also download name translations from wikidata` \
   --fetch-wikidata \
   --output=output.mbtiles \
-  `# Store temporary node locations at fixed positions in a memory-mapped file` \
-  --nodemap-type=array --storage=mmap
+  `# Store temporary data in memory-mapped files` \
+  --storage=mmap
 ```
 
 Run with `--help` to see all available arguments.
@@ -105,7 +105,7 @@ java -Xmx100g \
   `# Also download name translations from wikidata` \
   --fetch-wikidata \
   --output=output.mbtiles \
-  --nodemap-type=sparsearray --nodemap-storage=ram 2>&1 | tee logs.txt
+  --nodemap-storage=ram 2>&1 | tee logs.txt
 ```
 
 Then I ran this in the background using screen, so it would continue if my shell exited:

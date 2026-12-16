@@ -12,8 +12,10 @@ import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.reader.SourceFeature;
 import com.onthegomap.planetiler.stats.Stats;
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -26,7 +28,7 @@ class OsmReaderTest {
   };
   private final Stats stats = Stats.inMemory();
   private final Profile profile = new Profile.NullProfile();
-  private final LongLongMap nodeMap = LongLongMap.newInMemorySortedTable();
+  private final LongLongMap nodeMap = LongLongMap.newInMemory();
   private final LongLongMultimap.Replaceable multipolygons = LongLongMultimap.newInMemoryReplaceableMultimap();
 
   private void processPass1Block(OsmReader reader, Iterable<OsmElement> block) {
@@ -60,7 +62,6 @@ class OsmReaderTest {
   @Test
   void testLine() throws GeometryException {
     OsmReader reader = newOsmReader();
-    var nodeCache = reader.newNodeLocationProvider();
     var node1 = new OsmElement.Node(1, 0, 0);
     var node2 = node(2, 0.75, 0.75);
     var way = new OsmElement.Way(3);
@@ -68,6 +69,7 @@ class OsmReaderTest {
     way.setTag("key", "value");
 
     processPass1Block(reader, List.of(node1, node2, way));
+    var nodeCache = reader.newNodeLocationProvider();
 
     SourceFeature feature = reader.processWayPass2(way, nodeCache);
     assertTrue(feature.canBeLine());
@@ -98,7 +100,6 @@ class OsmReaderTest {
   @Test
   void testPolygonAreaNotSpecified() throws GeometryException {
     OsmReader reader = newOsmReader();
-    var nodeCache = reader.newNodeLocationProvider();
     var node1 = node(1, 0.5, 0.5);
     var node2 = node(2, 0.5, 0.75);
     var node3 = node(3, 0.75, 0.75);
@@ -108,6 +109,7 @@ class OsmReaderTest {
     way.setTag("key", "value");
 
     processPass1Block(reader, List.of(node1, node2, node3, node4, way));
+    var nodeCache = reader.newNodeLocationProvider();
 
     SourceFeature feature = reader.processWayPass2(way, nodeCache);
     assertTrue(feature.canBeLine());
@@ -137,7 +139,6 @@ class OsmReaderTest {
   @Test
   void testPolygonAreaYes() throws GeometryException {
     OsmReader reader = newOsmReader();
-    var nodeCache = reader.newNodeLocationProvider();
     var node1 = node(1, 0.5, 0.5);
     var node2 = node(2, 0.5, 0.75);
     var node3 = node(3, 0.75, 0.75);
@@ -147,6 +148,7 @@ class OsmReaderTest {
     way.setTag("area", "yes");
 
     processPass1Block(reader, List.of(node1, node2, node3, node4, way));
+    var nodeCache = reader.newNodeLocationProvider();
 
     SourceFeature feature = reader.processWayPass2(way, nodeCache);
     assertFalse(feature.canBeLine());
@@ -173,7 +175,6 @@ class OsmReaderTest {
   @Test
   void testPolygonAreaNo() throws GeometryException {
     OsmReader reader = newOsmReader();
-    var nodeCache = reader.newNodeLocationProvider();
     var node1 = node(1, 0.5, 0.5);
     var node2 = node(2, 0.5, 0.75);
     var node3 = node(3, 0.75, 0.75);
@@ -183,6 +184,7 @@ class OsmReaderTest {
     way.setTag("area", "no");
 
     processPass1Block(reader, List.of(node1, node2, node3, node4, way));
+    var nodeCache = reader.newNodeLocationProvider();
 
     SourceFeature feature = reader.processWayPass2(way, nodeCache);
     assertTrue(feature.canBeLine());
@@ -660,7 +662,6 @@ class OsmReaderTest {
         return List.of(new TestRelInfo(1, "name"));
       }
     }, stats);
-    var nodeCache = reader.newNodeLocationProvider();
     var node1 = new OsmElement.Node(1, 0, 0);
     var node2 = node(2, 0.75, 0.75);
     var way = new OsmElement.Way(3);
@@ -670,6 +671,7 @@ class OsmReaderTest {
     relation.members().add(new OsmElement.Relation.Member(OsmElement.Type.WAY, 3, "rolename"));
 
     processPass1Block(reader, List.of(node1, node2, way, relation));
+    var nodeCache = reader.newNodeLocationProvider();
 
     SourceFeature feature = reader.processWayPass2(way, nodeCache);
 
@@ -687,7 +689,6 @@ class OsmReaderTest {
         return List.of(new TestRelInfo(1, "name"));
       }
     }, stats);
-    var nodeCache = reader.newNodeLocationProvider();
     var node1 = new OsmElement.Node(1, 0, 0);
     var node2 = node(2, 0.75, 0.75);
     var way = new OsmElement.Way(3);
@@ -698,6 +699,7 @@ class OsmReaderTest {
     relation.members().add(new OsmElement.Relation.Member(OsmElement.Type.NODE, 3, "rolename"));
 
     processPass1Block(reader, List.of(node1, node2, way, relation));
+    var nodeCache = reader.newNodeLocationProvider();
 
     SourceFeature feature = reader.processWayPass2(way, nodeCache);
 
@@ -714,7 +716,6 @@ class OsmReaderTest {
         return List.of(testRelInfo);
       }
     }, stats);
-    var nodeCache = reader.newNodeLocationProvider();
     long index = 1;
     var node1 = node(index++, 0, 0);
     var node2 = node(index++, 1, 1);
@@ -737,6 +738,7 @@ class OsmReaderTest {
     relation3.members().add(new OsmElement.Relation.Member(OsmElement.Type.RELATION, relation1.id(), "topmosrel"));
 
     processPass1Block(reader, List.of(node1, node2, node3, node4, way1, way2, relation1, relation2, relation3));
+    var nodeCache = reader.newNodeLocationProvider();
 
     SourceFeature feature1 = reader.processWayPass2(way1, nodeCache);
     SourceFeature feature2 = reader.processWayPass2(way2, nodeCache);
@@ -758,7 +760,6 @@ class OsmReaderTest {
         return List.of(testRelInfo);
       }
     }, stats);
-    var nodeCache = reader.newNodeLocationProvider();
     long index = 1;
     var node1 = node(index++, 0, 0);
     var node2 = node(index++, 1, 1);
@@ -781,6 +782,7 @@ class OsmReaderTest {
     relation3.members().add(new OsmElement.Relation.Member(OsmElement.Type.RELATION, relation1.id(), "topmosrel"));
 
     processPass1Block(reader, List.of(node1, node2, node3, node4, way1, way2, relation1, relation2, relation3));
+    var nodeCache = reader.newNodeLocationProvider();
 
     SourceFeature feature1 = reader.processWayPass2(way1, nodeCache);
     SourceFeature feature2 = reader.processWayPass2(way2, nodeCache);
@@ -804,7 +806,6 @@ class OsmReaderTest {
         return List.of(testRelInfo);
       }
     }, stats);
-    var nodeCache = reader.newNodeLocationProvider();
     long index = 1;
     var node1 = node(index++, 0, 0);
     var node2 = node(index++, 1, 1);
@@ -837,6 +838,7 @@ class OsmReaderTest {
 
     processPass1Block(reader,
       List.of(node1, node2, node3, node4, node5, node6, way1, way2, way3, relation1, relation2, relation3));
+    var nodeCache = reader.newNodeLocationProvider();
 
     SourceFeature feature1 = reader.processWayPass2(way1, nodeCache);
     SourceFeature feature2 = reader.processWayPass2(way2, nodeCache);
@@ -865,7 +867,6 @@ class OsmReaderTest {
         return List.of(new TestRelInfo(1, "name"));
       }
     }, stats);
-    var nodeCache = reader.newNodeLocationProvider();
     long index = 1;
     var node1 = node(index++, 0, 0);
     var node2 = node(index++, 1, 1);
@@ -878,6 +879,7 @@ class OsmReaderTest {
     relation2.members().add(new OsmElement.Relation.Member(OsmElement.Type.RELATION, relation1.id(), "rolename3"));
 
     processPass1Block(reader, List.of(node1, node2, way1, relation1, relation2));
+    var nodeCache = reader.newNodeLocationProvider();
 
     SourceFeature feature1 = reader.processWayPass2(way1, nodeCache);
     assertEquals(List.of(
@@ -957,7 +959,6 @@ class OsmReaderTest {
         return true;
       }
     }, stats);
-    var nodeCache = reader.newNodeLocationProvider();
     var node1 = node(1, 0, 0);
     var node2 = node(2, 0.5, 0.5);
     var node3 = node(3, 0.75, 0.75);
@@ -968,6 +969,7 @@ class OsmReaderTest {
     way2.nodes().add(node2.id(), node4.id());
 
     processPass1Block(reader, List.of(node1, node2, node3, node4, way1, way2));
+    var nodeCache = reader.newNodeLocationProvider();
 
     List<OsmReader.WaySourceFeature> features =
       reader.splitWayIfNecessary(way1, reader.processWayPass2(way1, nodeCache), 100);
@@ -1048,7 +1050,6 @@ class OsmReaderTest {
         return true;
       }
     }, stats);
-    var nodeCache = reader.newNodeLocationProvider();
     var node1 = node(1, 0, 0);
     var node2 = node(2, 0.5, 0.5);
     var node3 = node(3, 0.75, 0.75);
@@ -1059,6 +1060,7 @@ class OsmReaderTest {
     way2.nodes().add(node2.id(), node4.id());
 
     processPass1Block(reader, List.of(node1, node2, node3, node4, way1, way2));
+    var nodeCache = reader.newNodeLocationProvider();
 
     List<OsmReader.WaySourceFeature> features =
       reader.splitWayIfNecessary(way1, reader.processWayPass2(way1, nodeCache), 100);
@@ -1124,7 +1126,6 @@ class OsmReaderTest {
         return true;
       }
     }, stats);
-    var nodeCache = reader.newNodeLocationProvider();
     var node1 = node(1, 0, 0);
     var node2 = node(2, 0.5, 0.5);
     var node3 = node(3, 0.75, 0.75);
@@ -1133,6 +1134,7 @@ class OsmReaderTest {
     var way2 = new OsmElement.Way(2, Map.of(), LongArrayList.from(2, 4));
 
     processPass1Block(reader, List.of(node1, node2, node3, node4, way1, way2));
+    var nodeCache = reader.newNodeLocationProvider();
 
     List<OsmReader.WaySourceFeature> features =
       reader.splitWayIfNecessary(way1, reader.processWayPass2(way1, nodeCache), 100);
@@ -1142,5 +1144,54 @@ class OsmReaderTest {
 
     assertFalse(f instanceof SplitWay, f.getClass().getSimpleName());
     assertFalse(f instanceof FullWay, f.getClass().getSimpleName());
+  }
+
+  @Test
+  void testWayGeometryFromAnotherThreadDoesNotUseOwnersReader() throws Exception {
+    // Fails if a reader is used from a thread other than the one that created it, since readers may cache state.
+    LongLongMap threadCheckingMap = new LongLongMap() {
+      @Override
+      public Writer newWriter() {
+        return nodeMap.newWriter();
+      }
+
+      @Override
+      public long get(long key) {
+        return nodeMap.get(key);
+      }
+
+      @Override
+      public Reader newReader() {
+        Thread creator = Thread.currentThread();
+        Reader reader = nodeMap.newReader();
+        return key -> {
+          assertSame(creator, Thread.currentThread(), "reader used from another thread");
+          return reader.get(key);
+        };
+      }
+
+      @Override
+      public void close() throws IOException {
+        nodeMap.close();
+      }
+    };
+    OsmReader reader = new OsmReader("osm", () -> osmSource, threadCheckingMap, multipolygons, profile, stats);
+    var node1 = node(1, 0.5, 0.5);
+    var node2 = node(2, 0.75, 0.75);
+    var way = new OsmElement.Way(3, Map.of("key", "value"), LongArrayList.from(1, 2));
+    processPass1Block(reader, List.of(node1, node2, way));
+    var nodeLocations = reader.newNodeLocationProvider();
+    SourceFeature ownerFeature = reader.processWayPass2(way, nodeLocations);
+    SourceFeature otherThreadFeature = reader.processWayPass2(way, nodeLocations);
+
+    var otherThreadGeometry = CompletableFuture.supplyAsync(() -> {
+      try {
+        return otherThreadFeature.line();
+      } catch (GeometryException e) {
+        throw new IllegalStateException(e);
+      }
+    }).get();
+
+    assertSameNormalizedFeature(newLineString(0.5, 0.5, 0.75, 0.75), ownerFeature.line(), otherThreadGeometry);
   }
 }

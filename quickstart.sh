@@ -68,11 +68,14 @@ PLANETILER_ARGS+=("--force")
 PLANETILER_ARGS+=("--area=$AREA")
 case $AREA in
   planet)
-    # For extracts, use default nodemap type (sortedtable) and -Xmx (25% of RAM up to 25GB) and hope for the best.
+    # For extracts, use default nodemap type (compact) and -Xmx (25% of RAM up to 25GB) and hope for the best.
     # You can set --memory=5g if you want to change it.
-    PLANETILER_ARGS+=("--nodemap-type=array" "--download-threads=20" "--download-chunk-size-mb=500")
+    PLANETILER_ARGS+=("--download-threads=20" "--download-chunk-size-mb=500")
     case "$STORAGE" in
-      ram) MEMORY="${MEMORY:-"-Xmx150g"}" ;;
+      ram)
+        PLANETILER_ARGS+=("--nodemap-type=array")
+        MEMORY="${MEMORY:-"-Xmx150g"}"
+        ;;
       mmap) MEMORY="${MEMORY:-"-Xmx30g -Xmn15g"}" ;;
     esac
     ;;

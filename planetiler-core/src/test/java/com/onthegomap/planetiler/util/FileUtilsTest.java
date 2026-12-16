@@ -13,6 +13,7 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -189,6 +190,16 @@ class FileUtilsTest {
       assertArrayEquals(new byte[0], FileUtils.readFully(channel, 5, 0));
       assertThrows(EOFException.class, () -> FileUtils.readFully(channel, 3, 3));
     }
+  }
+
+  @Test
+  void testWriteFully(@TempDir Path dir) throws IOException {
+    Path path = dir.resolve("file");
+    try (var channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+      FileUtils.writeFully(channel, 2, new byte[]{9, 1, 2, 9}, 1, 2);
+      FileUtils.writeFully(channel, 0, new byte[]{3}, 0, 1);
+    }
+    assertArrayEquals(new byte[]{3, 0, 1, 2}, Files.readAllBytes(path));
   }
 
   @Test

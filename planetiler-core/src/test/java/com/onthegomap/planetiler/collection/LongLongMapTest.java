@@ -9,78 +9,111 @@ import com.onthegomap.planetiler.util.Format;
 import com.onthegomap.planetiler.util.ResourceUsage;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 public abstract class LongLongMapTest {
 
-  private LongLongMap.SequentialWrites sequential;
+  protected LongLongMap map;
+  private LongLongMap.Writer writer;
+  private LongLongMap.Reader reader;
 
-  protected abstract LongLongMap.SequentialWrites createSequentialWriter(Path path);
+  protected abstract LongLongMap create(Path path);
 
   @BeforeEach
-  public void setupSequentialWriter(@TempDir Path path) {
-    this.sequential = createSequentialWriter(path);
+  public void setup(@TempDir Path path) {
+    this.map = create(path);
   }
 
   @AfterEach
-  public void closeSequentialWriter() throws IOException {
-    this.sequential.close();
+  public void close() throws IOException {
+    closeWriter();
+    map.close();
+  }
+
+  protected void put(long key, long value) {
+    if (writer == null) {
+      writer = map.newWriter();
+    }
+    writer.put(key, value);
+  }
+
+  private void closeWriter() {
+    if (writer != null) {
+      writer.close();
+      writer = null;
+    }
+  }
+
+  /** Returns the value from a reader shared by all calls, after checking that {@link LongLongMap#get} agrees. */
+  protected long get(long key) {
+    closeWriter();
+    if (reader == null) {
+      reader = map.newReader();
+    }
+    long result = reader.get(key);
+    assertEquals(map.get(key), result, "reader and get differ for key " + key);
+    return result;
+  }
+
+  protected static long valueFor(long key) {
+    // spreads values over the whole long range, never 0 (missing in the array map) or MISSING_VALUE
+    return (key + 1) * 0x9E3779B97F4A7C15L;
   }
 
   @Test
   public void missingValue() {
-    assertEquals(Long.MIN_VALUE, sequential.get(0));
+    assertEquals(Long.MIN_VALUE, get(0));
   }
 
   @Test
   public void insertLookup() {
-    sequential.put(1, 1);
-    assertEquals(Long.MIN_VALUE, sequential.get(0));
-    assertEquals(1, sequential.get(1));
-    assertEquals(Long.MIN_VALUE, sequential.get(2));
+    put(1, 1);
+    assertEquals(Long.MIN_VALUE, get(0));
+    assertEquals(1, get(1));
+    assertEquals(Long.MIN_VALUE, get(2));
   }
 
   @Test
   public void insertLookupHighValue() {
-    sequential.put(1_000_000, 1);
-    assertEquals(Long.MIN_VALUE, sequential.get(999_999));
-    assertEquals(1, sequential.get(1_000_000));
-    assertEquals(Long.MIN_VALUE, sequential.get(1_000_001));
+    put(1_000_000, 1);
+    assertEquals(Long.MIN_VALUE, get(999_999));
+    assertEquals(1, get(1_000_000));
+    assertEquals(Long.MIN_VALUE, get(1_000_001));
   }
 
   @Test
   public void insertWithGaps() {
-    sequential.put(1, 2);
-    sequential.put(50, 3);
-    sequential.put(500, 4);
-    sequential.put(505, 5);
-    assertEquals(Long.MIN_VALUE, sequential.get(0));
-    assertEquals(2, sequential.get(1));
-    assertEquals(Long.MIN_VALUE, sequential.get(2));
-    assertEquals(Long.MIN_VALUE, sequential.get(49));
-    assertEquals(3, sequential.get(50));
-    assertEquals(Long.MIN_VALUE, sequential.get(51));
-    assertEquals(Long.MIN_VALUE, sequential.get(300));
-    assertEquals(Long.MIN_VALUE, sequential.get(499));
-    assertEquals(4, sequential.get(500));
-    assertEquals(Long.MIN_VALUE, sequential.get(501));
-    assertEquals(5, sequential.get(505));
-    assertEquals(Long.MIN_VALUE, sequential.get(506));
-    assertEquals(Long.MIN_VALUE, sequential.get(1_000));
+    put(1, 2);
+    put(50, 3);
+    put(500, 4);
+    put(505, 5);
+    long missing = Long.MIN_VALUE;
+    long[][] keysAndValues = {
+      {0, missing}, {1, 2}, {2, missing}, {49, missing}, {50, 3}, {51, missing}, {300, missing}, {499, missing},
+      {500, 4}, {501, missing}, {505, 5}, {506, missing}, {1_000, missing}
+    };
+    for (long[] keyAndValue : keysAndValues) {
+      assertEquals(keyAndValue[1], get(keyAndValue[0]), "key " + keyAndValue[0]);
+    }
   }
 
   @Test
   public void insertMultiLookup() {
-    sequential.put(1, 3);
-    sequential.put(2, 4);
-    sequential.put(1_000_000, Long.MAX_VALUE);
-    assertEquals(Long.MIN_VALUE, sequential.get(0));
-    assertEquals(Long.MIN_VALUE, sequential.get(3));
+    put(1, 3);
+    put(2, 4);
+    put(1_000_000, Long.MAX_VALUE);
+    assertEquals(Long.MIN_VALUE, get(0));
+    assertEquals(Long.MIN_VALUE, get(3));
     assertArrayEquals(new long[]{3, 4, Long.MAX_VALUE, Long.MIN_VALUE},
-      sequential.multiGet(new long[]{1, 2, 1_000_000, 3}));
+      map.multiGet(new long[]{1, 2, 1_000_000, 3}));
   }
 
   @Test
@@ -88,58 +121,180 @@ public abstract class LongLongMapTest {
     long[] key = new long[50000];
     long[] expected = new long[50000];
     for (int i = 0; i < 50000; i++) {
-      sequential.put(i * 4, i + 1);
+      put(i * 4, i + 1);
       key[i] = i * 4;
       expected[i] = i + 1;
     }
+    closeWriter();
 
-    long[] result = sequential.multiGet(key);
+    long[] result = map.multiGet(key);
 
     assertArrayEquals(expected, result);
   }
 
   @Test
   public void insertClustersAcrossIndexPages() {
-    // keys on both sides of 256-ID chunk and 131,072-ID index page boundaries, with gaps of empty pages in between
-    long[] keys = {1, 255, 256, 131_071, 131_072, 131_073, 1_000_000, 1_000_200};
+    // keys on both sides of 64 and 256-ID block and 131,072-ID page boundaries, with gaps of empty pages in between
+    long[] keys = {1, 63, 64, 255, 256, 131_071, 131_072, 131_073, 1_000_000, 1_000_200};
     for (int i = 0; i < keys.length; i++) {
-      sequential.put(keys[i], i + 1);
+      put(keys[i], i + 1);
     }
     for (int i = 0; i < keys.length; i++) {
-      assertEquals(i + 1, sequential.get(keys[i]), "key " + keys[i]);
+      assertEquals(i + 1, get(keys[i]), "key " + keys[i]);
     }
-    for (long missing : new long[]{0, 2, 254, 257, 1_000, 131_070, 131_074, 500_000, 999_999, 1_000_001, 1_000_199,
-      1_000_201, 2_000_000}) {
-      assertEquals(Long.MIN_VALUE, sequential.get(missing), "key " + missing);
-    }
-  }
-
-  public static class SortedTableTest extends LongLongMapTest {
-
-    @Override
-    protected LongLongMap.SequentialWrites createSequentialWriter(Path path) {
-      return new SortedTableLongLongMap(
-        new AppendStore.SmallLongs(
-          i -> new AppendStoreRam.Ints(false)
-        ),
-        new AppendStoreRam.Longs(false)
-      );
+    for (long missing : new long[]{0, 2, 62, 65, 254, 257, 1_000, 131_070, 131_074, 500_000, 999_999, 1_000_001,
+      1_000_199, 1_000_201, 2_000_000}) {
+      assertEquals(Long.MIN_VALUE, get(missing), "key " + missing);
     }
   }
 
-  public static class SparseArrayTest extends LongLongMapTest {
+  @Test
+  public void valuesAcrossTheLongRange() {
+    for (long key = 0; key < 10_000; key++) {
+      put(key, valueFor(key));
+    }
+    for (long key = 0; key < 10_000; key++) {
+      assertEquals(valueFor(key), get(key), "key " + key);
+    }
+    assertEquals(Long.MIN_VALUE, get(10_000));
+  }
 
-    @Override
-    protected LongLongMap.SequentialWrites createSequentialWriter(Path path) {
-      return new SparseArrayLongLongMap(new AppendStoreRam.Longs(false));
+  @Test
+  @Timeout(10)
+  void testWaitForBothWritersToClose() {
+    var writer1 = map.newWriter();
+    var writer2 = map.newWriter();
+    writer1.put(0, 1);
+    writer1.close();
+    writer2.put(1, 2);
+    writer2.close();
+    assertEquals(1, get(0));
+    assertEquals(2, get(1));
+  }
+
+  /**
+   * Tests for the array maps, whose writers may block until other writers finish (the mmap map's sliding window), so
+   * these need writers on separate threads.
+   */
+  public abstract static class InterleavingWritersTest extends LongLongMapTest {
+
+    @Test
+    @Timeout(10)
+    void testInterleavedWritesFromParallelThreads() throws InterruptedException {
+      int limit = 1000;
+      runInParallel(
+        w -> {
+          for (int i = 1; i < limit; i++) {
+            w.put(i * 2, i * 2);
+          }
+        },
+        w -> {
+          for (int i = 1; i < limit; i++) {
+            w.put(i * 10 + 1, i * 3);
+          }
+        });
+      assertEquals(Long.MIN_VALUE, get(0));
+      for (int i = 1; i < limit; i++) {
+        assertEquals(i * 2, get(i * 2), "item:" + i * 2);
+        assertEquals(i * 3, get(i * 10 + 1), "item:" + (i * 10 + 1));
+      }
+    }
+
+    @Test
+    @Timeout(10)
+    void testAdjacentBlocksFromParallelThreads() throws InterruptedException {
+      int limit = 1000;
+      runInParallel(
+        w -> {
+          for (int i = 1; i < limit; i++) {
+            w.put(i, i);
+          }
+        },
+        w -> {
+          for (int i = 1; i < limit * 2; i++) {
+            w.put(i + limit, i * 2L);
+          }
+        });
+      assertEquals(Long.MIN_VALUE, get(0));
+      for (int i = 1; i < limit; i++) {
+        assertEquals(i, get(i), "item:" + i);
+        assertEquals(i * 2, get(i + limit), "item:" + i * 2);
+      }
+    }
+
+    @FunctionalInterface
+    private interface WriterTask {
+      void write(LongLongMap.Writer writer);
+    }
+
+    private void runInParallel(WriterTask... tasks) throws InterruptedException {
+      var ready = new CyclicBarrier(tasks.length);
+      List<Thread> threads = new ArrayList<>();
+      AtomicReference<Throwable> failure = new AtomicReference<>();
+      for (var task : tasks) {
+        threads.add(Thread.ofPlatform().start(() -> {
+          try (var w = map.newWriter()) {
+            ready.await();
+            task.write(w);
+          } catch (Exception | AssertionError e) {
+            failure.compareAndSet(null, e);
+          }
+        }));
+      }
+      for (var thread : threads) {
+        thread.join();
+      }
+      if (failure.get() != null) {
+        throw new AssertionError("writer failed", failure.get());
+      }
     }
   }
 
-  public static class DirectTest extends LongLongMapTest {
+  public static class ArrayMmapLargeTest extends InterleavingWritersTest {
 
     @Override
-    protected LongLongMap.SequentialWrites createSequentialWriter(Path path) {
-      return new SparseArrayLongLongMap(new AppendStoreRam.Longs(true));
+    protected LongLongMap create(Path path) {
+      return new ArrayLongLongMapMmap(path.resolve("node.db"), 20, 2, true);
+    }
+  }
+
+  public static class ArrayMmapSmallTest extends InterleavingWritersTest {
+
+    @Override
+    protected LongLongMap create(Path path) {
+      return new ArrayLongLongMapMmap(path.resolve("node.db"), 4, 2, true);
+    }
+  }
+
+  public static class ArrayDirectSmallTest extends InterleavingWritersTest {
+
+    @Override
+    protected LongLongMap create(Path path) {
+      return new ArrayLongLongMapRam(true, 4);
+    }
+  }
+
+  public static class ArrayDirectLargeTest extends InterleavingWritersTest {
+
+    @Override
+    protected LongLongMap create(Path path) {
+      return new ArrayLongLongMapRam(true, 10);
+    }
+  }
+
+  public static class ArrayRamLargeTest extends InterleavingWritersTest {
+
+    @Override
+    protected LongLongMap create(Path path) {
+      return new ArrayLongLongMapRam(false, 10);
+    }
+  }
+
+  public static class ArrayRamSmallTest extends InterleavingWritersTest {
+
+    @Override
+    protected LongLongMap create(Path path) {
+      return new ArrayLongLongMapRam(false, 4);
     }
   }
 
@@ -157,10 +312,12 @@ public abstract class LongLongMapTest {
               storage == Storage.DIRECT ? ResourceUsage.DIRECT_MEMORY : ResourceUsage.HEAP
             );
           var sizeDescription = variant + " " + Format.defaultInstance().storage(usage);
-          // sanity check to ensure that the estimate size is between 60 and 120GB for a 70GB input file
-          if (type != LongLongMap.Type.NOOP) {
-            assertTrue(usage > 60_000_000_000L, sizeDescription);
-            assertTrue(usage < 120_000_000_000L, sizeDescription);
+          // sanity check that the estimate for a 70GB input file (~8 billion nodes, ids up to ~10 billion) is close to
+          // ~4-5 bytes per node for compact and 8 bytes per id for array
+          switch (type) {
+            case NOOP -> assertEquals(0, usage, sizeDescription);
+            case COMPACT -> assertTrue(usage > 30_000_000_000L && usage < 60_000_000_000L, sizeDescription);
+            case ARRAY -> assertTrue(usage > 60_000_000_000L && usage < 120_000_000_000L, sizeDescription);
           }
           try (LongLongMap map = LongLongMap.from(type, storage, params)) {
             try (var writer = map.newWriter()) {

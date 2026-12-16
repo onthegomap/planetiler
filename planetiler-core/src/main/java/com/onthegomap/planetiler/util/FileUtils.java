@@ -459,6 +459,19 @@ public class FileUtils {
   }
 
   /**
+   * Writes {@code length} bytes of {@code bytes} starting at {@code offset} to {@code channel} at {@code position}.
+   * <p>
+   * Safe to call from several threads at once for different positions.
+   */
+  public static void writeFully(FileChannel channel, long position, byte[] bytes, int offset, int length)
+    throws IOException {
+    var buffer = ByteBuffer.wrap(bytes, offset, length);
+    while (buffer.hasRemaining()) {
+      channel.write(buffer, position + buffer.position() - offset);
+    }
+  }
+
+  /**
    * Memory-maps all of {@code path} for reading.
    * <p>
    * The mapping stays valid until {@code arena} closes, and must be closed before the file can be deleted on Windows.

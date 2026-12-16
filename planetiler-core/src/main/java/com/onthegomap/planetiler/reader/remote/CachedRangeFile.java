@@ -378,10 +378,7 @@ public class CachedRangeFile implements RangeFile {
    * @throws IOException if the bytes can't be written
    */
   public void write(long position, byte[] bytes, int offset, int count) throws IOException {
-    var buffer = ByteBuffer.wrap(bytes, offset, count);
-    while (buffer.hasRemaining()) {
-      channel.write(buffer, position + buffer.position() - offset);
-    }
+    FileUtils.writeFully(channel, position, bytes, offset, count);
     boolean needsSync;
     synchronized (rangeLock) {
       if (rangesFile == null) {
