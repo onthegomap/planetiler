@@ -78,8 +78,8 @@ generate vector tile features according to the [profile](#profiles) in a worker 
         polygons.
     - Encode the feature into compact binary format
       using [FeatureGroup#newRenderedFeatureEncoder](planetiler-core/src/main/java/com/onthegomap/planetiler/collection/FeatureGroup.java)
-      consisting of a sortable 64-bit `long` key (zoom, x, y, layer, sort order) and a binary value encoded
-      using [MessagePack](https://msgpack.org/) (feature group/limit, feature ID, geometry type, tags, geometry)
+      consisting of a sortable 64-bit `long` key (zoom, x, y, layer, sort order) and a binary value encoded with
+      protobuf's varint primitives (feature group/limit, feature ID, geometry type, tags, geometry)
     - Hand the encoded feature to that
       worker's [SortedRuns](planetiler-core/src/main/java/com/onthegomap/planetiler/collection/SortedRuns.java) writer
 

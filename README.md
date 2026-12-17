@@ -543,7 +543,6 @@ Planetiler is made possible by these awesome open source projects:
 - [JTS Topology Suite](https://github.com/locationtech/jts) for working with vector geometries
 - [Geotools](https://github.com/geotools/geotools) for coordinate reference systems and reprojection
 - [SQLite JDBC Driver](https://github.com/xerial/sqlite-jdbc) for reading Natural Earth data and writing MBTiles files
-- [MessagePack](https://msgpack.org/) for compact binary encoding of intermediate map features
 - [geojson-vt](https://github.com/mapbox/geojson-vt) for the basis of
   the [stripe clipping algorithm](planetiler-core/src/main/java/com/onthegomap/planetiler/render/TiledGeometry.java)
   that planetiler uses to slice geometries into tiles

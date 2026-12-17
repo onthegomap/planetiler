@@ -1,6 +1,7 @@
 package com.onthegomap.planetiler.collection;
 
 import com.onthegomap.planetiler.util.FileUtils;
+import com.onthegomap.planetiler.util.Madvise;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.foreign.Arena;
@@ -20,13 +21,15 @@ final class PageStoreMmap implements PageStore {
   private record Location(long offset, int length) {}
 
   private final Path path;
+  private final boolean madvise;
   private final FileChannel channel;
   private final List<Location> locations = new ArrayList<>();
   private long fileSize = 0;
   private Arena arena;
 
-  PageStoreMmap(Path path) {
+  PageStoreMmap(Path path, boolean madvise) {
     this.path = path;
+    this.madvise = madvise;
     FileUtils.createParentDirectories(path);
     try {
       channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -62,7 +65,9 @@ final class PageStoreMmap implements PageStore {
       if (fileSize > 0) {
         arena = Arena.ofShared();
         var file = FileUtils.mapReadOnly(path, arena);
-        // No madvise: lookups in way order hit pages near each other, so the default readahead beats RANDOM
+        if (madvise) {
+          Madvise.advise(file, Madvise.Advice.RANDOM);
+        }
         for (int i = 0; i < result.length; i++) {
           var location = locations.get(i);
           if (location != null) {

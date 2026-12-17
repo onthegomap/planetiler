@@ -30,7 +30,7 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
    * @param name    name of the {@link Type} implementation to use
    * @param storage name of the {@link Storage} implementation to use
    * @param path    where to store data (if mmap)
-   * @param madvise whether to use linux madvise random to improve read performance (array only)
+   * @param madvise whether to use linux madvise random to improve read performance (mmap storage only)
    * @return A longlong map instance
    * @throws IllegalArgumentException if {@code name} or {@code storage} is not valid
    */

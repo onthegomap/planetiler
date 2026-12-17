@@ -35,7 +35,6 @@ final class StagedFeatures {
   private byte[] lastValue = null;
   private long lastRef = -1;
 
-  // TODO: add a way to stage a value written straight into the current block (e.g. by the msgpack encoder)
   /** Stages a feature. {@code value} must not change after this call. */
   void add(long key, byte[] value) {
     if (value != lastValue) {

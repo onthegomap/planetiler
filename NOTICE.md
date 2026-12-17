@@ -16,7 +16,6 @@ The `planetiler-core` module includes the following software:
   - org.geotools:gt-epsg-hsql
     (LGPL, [BSD for HSQL](https://github.com/geotools/geotools/blob/main/licenses/HSQL.md)
     , [EPSG](https://github.com/geotools/geotools/blob/main/licenses/EPSG.md))
-  - org.msgpack:msgpack-core (Apache license)
   - org.xerial:sqlite-jdbc (Apache license)
   - org.xerial.snappy:snappy-java (Apache license)
   - com.ibm.icu:icu4j ([ICU license](https://github.com/unicode-org/icu/blob/main/icu4c/LICENSE))
