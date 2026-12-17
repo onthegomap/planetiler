@@ -4,6 +4,8 @@ import static com.onthegomap.planetiler.util.MutableCollections.makeMutable;
 
 import com.carrotsearch.hppc.LongLongHashMap;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.protobuf.CodedInputStream;
+import com.google.protobuf.CodedOutputStream;
 import com.onthegomap.planetiler.Profile;
 import com.onthegomap.planetiler.VectorTile;
 import com.onthegomap.planetiler.config.PlanetilerConfig;
@@ -31,16 +33,10 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import org.msgpack.core.MessageBufferPacker;
-import org.msgpack.core.MessagePack;
-import org.msgpack.core.MessageUnpacker;
-import org.msgpack.value.Value;
-import org.msgpack.value.ValueFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -62,6 +58,14 @@ public final class FeatureGroup
   private static final int SORT_KEY_MASK = (1 << SORT_KEY_BITS) - 1;
   private static final int TILE_ID_BITS = 33;
   private static final Logger LOGGER = LoggerFactory.getLogger(FeatureGroup.class);
+
+  // attribute value types, written as one byte before the value
+  private static final byte STRING_VALUE = 0;
+  private static final byte LONG_VALUE = 1;
+  private static final byte DOUBLE_VALUE = 2;
+  private static final byte FALSE_VALUE = 3;
+  private static final byte TRUE_VALUE = 4;
+
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper().findAndRegisterModules();
   private final SortedRuns runs;
   private final Profile profile;
@@ -197,12 +201,13 @@ public final class FeatureGroup
   }
 
   private static RenderedFeature.Group peekAtGroupInfo(byte[] encoded) {
-    try (MessageUnpacker unpacker = MessagePack.newDefaultUnpacker(encoded)) {
-      long group = unpacker.unpackLong();
-      int limit = unpacker.unpackInt();
+    var in = CodedInputStream.newInstance(encoded);
+    try {
+      long group = readSortableLong(in);
+      int limit = in.readInt32();
       return new RenderedFeature.Group(group, limit);
     } catch (IOException e) {
-      throw new IllegalStateException(e);
+      throw new UncheckedIOException(e);
     }
   }
 
@@ -228,8 +233,8 @@ public final class FeatureGroup
   public RenderedFeatureEncoder newRenderedFeatureEncoder() {
     return new RenderedFeatureEncoder() {
       // This method gets called billions of times when generating the planet, so these optimizations make a big difference:
-      // 1) Re-use the same buffer packer to avoid allocating and resizing new byte arrays for every feature.
-      private final MessageBufferPacker packer = MessagePack.newDefaultBufferPacker();
+      // 1) Re-use the same buffer to avoid allocating and resizing new byte arrays for every feature.
+      private byte[] buffer = new byte[1024];
       // 2) Avoid re-encoding values for identical filled geometries (i.e. ocean) by memoizing the encoded values
       // FeatureRenderer ensures that a separate VectorTileEncoder.Feature is used for each zoom level
       private VectorTile.Feature lastFeature = null;
@@ -241,21 +246,36 @@ public final class FeatureGroup
         var thisFeature = feature.vectorTileFeature();
         byte[] encodedValue;
         if (group != null) { // don't bother memoizing if group is present
-          encodedValue = encodeValue(thisFeature, group, packer);
+          encodedValue = encodeValue(thisFeature, group);
         } else if (lastFeature == thisFeature) {
           encodedValue = lastEncodedValue;
         } else { // feature changed, memoize new value
           lastFeature = thisFeature;
-          lastEncodedValue = encodedValue = encodeValue(feature.vectorTileFeature(), null, packer);
+          lastEncodedValue = encodedValue = encodeValue(thisFeature, null);
         }
-
-        // TODO: try packing the value straight into the writer's staging blocks instead of copy
         return new SortableFeature(encodeKey(feature), encodedValue);
       }
 
+      private byte[] encodeValue(VectorTile.Feature vectorTileFeature, RenderedFeature.Group group) {
+        // The buffer doubles each attempt from 1 KB, so any value that fits in a byte[] fits within 32 attempts.
+        for (int attempt = 0; attempt < 32; attempt++) {
+          var out = CodedOutputStream.newInstance(buffer);
+          try {
+            writeValue(vectorTileFeature, group, out);
+            return Arrays.copyOf(buffer, out.getTotalBytesWritten());
+          } catch (CodedOutputStream.OutOfSpaceException _) {
+            // Stay below the largest byte[] the JVM allows.
+            buffer = new byte[Math.clamp(2L * buffer.length, 1024, Integer.MAX_VALUE - 8)];
+          } catch (IOException e) {
+            throw new UncheckedIOException(e);
+          }
+        }
+        throw new IllegalArgumentException("Feature value too large to encode: " + vectorTileFeature);
+      }
+
       @Override
-      public void close() throws IOException {
-        packer.close();
+      public void close() {
+        // nothing to release
       }
     };
   }
@@ -272,59 +292,93 @@ public final class FeatureGroup
     );
   }
 
-  private byte[] encodeValue(VectorTile.Feature vectorTileFeature, RenderedFeature.Group group,
-    MessageBufferPacker packer) {
-    packer.clear();
-    try {
-      // hasGroup bit in key will tell consumers whether they need to decode group info from value
-      if (group != null) {
-        packer.packLong(group.group());
-        packer.packInt(group.limit());
+  private void writeValue(VectorTile.Feature vectorTileFeature, RenderedFeature.Group group, CodedOutputStream out)
+    throws IOException {
+    // hasGroup bit in key will tell consumers whether they need to decode group info from value
+    if (group != null) {
+      writeSortableLong(out, group.group());
+      out.writeInt32NoTag(group.limit());
+    }
+    // everything written before the attributes must be compared in sameEncodingBeforeAttributes
+    writeSortableLong(out, vectorTileFeature.id());
+    out.writeRawByte(encodeGeomTypeAndScale(vectorTileFeature.geometry()));
+    var attrs = vectorTileFeature.tags();
+    int nonNullAttrs = 0;
+    for (Object value : attrs.values()) {
+      if (value != null) {
+        nonNullAttrs++;
       }
-      // everything written before the attributes must be compared in sameEncodingBeforeAttributes
-      packer.packLong(vectorTileFeature.id());
-      packer.packByte(encodeGeomTypeAndScale(vectorTileFeature.geometry()));
-      var attrs = vectorTileFeature.tags();
-      packer.packMapHeader((int) attrs.values().stream().filter(Objects::nonNull).count());
-      for (Map.Entry<String, Object> entry : attrs.entrySet()) {
-        Object value = entry.getValue();
-        if (value != null) {
-          packer.packInt(commonValueStrings.encode(entry.getKey()));
-          packer.packValue(switch (value) {
-            case String string -> ValueFactory.newString(string);
-            case Integer integer -> ValueFactory.newInteger(integer.longValue());
-            case Long longValue -> ValueFactory.newInteger(longValue);
-            case Float floatValue -> ValueFactory.newFloat(floatValue);
-            case Double doubleValue -> ValueFactory.newFloat(doubleValue);
-            case Boolean booleanValue -> ValueFactory.newBoolean(booleanValue);
-            case Object other -> ValueFactory.newString(other.toString());
-          });
+    }
+    out.writeUInt32NoTag(nonNullAttrs);
+    for (Map.Entry<String, Object> entry : attrs.entrySet()) {
+      Object value = entry.getValue();
+      if (value != null) {
+        out.writeUInt32NoTag(commonValueStrings.encode(entry.getKey()));
+        switch (value) {
+          case String string -> writeString(out, string);
+          case Integer integer -> writeLong(out, integer);
+          case Long longValue -> writeLong(out, longValue);
+          case Float floatValue -> writeDouble(out, floatValue);
+          case Double doubleValue -> writeDouble(out, doubleValue);
+          case Boolean booleanValue -> out.writeRawByte(Boolean.TRUE.equals(booleanValue) ? TRUE_VALUE : FALSE_VALUE);
+          case Object other -> writeString(out, other.toString());
         }
       }
-      // Use the same binary format for encoding geometries in output vector tiles. Benchmarking showed
-      // it was faster and smaller for encoding/decoding intermediate geometries than alternatives like WKB.
-      int[] commands = vectorTileFeature.geometry().commands();
-      packer.packArrayHeader(commands.length);
-      for (int command : commands) {
-        packer.packInt(command);
-      }
-      packer.close();
-    } catch (IOException e) {
-      throw new IllegalStateException(e);
     }
-    return packer.toByteArray();
+    // Use the same binary format for encoding geometries in output vector tiles. Benchmarking showed
+    // it was faster and smaller for encoding/decoding intermediate geometries than alternatives like WKB.
+    int[] commands = vectorTileFeature.geometry().commands();
+    out.writeUInt32NoTag(commands.length);
+    for (int command : commands) {
+      out.writeUInt32NoTag(command);
+    }
   }
 
   /**
-   * Returns true if {@link #encodeValue} writes the same bytes for both features up to their attributes, so their
-   * relative order depends on attribute key IDs. Keep in sync with {@link #encodeValue}.
+   * Returns true if {@link #writeValue} writes the same bytes for both features up to their attributes, so their
+   * relative order depends on attribute key IDs.
    */
   private static boolean sameEncodingBeforeAttributes(VectorTile.Feature a, VectorTile.Feature b) {
+    // Keep in sync with writeValue
     return a.group() == b.group() &&
       a.id() == b.id() &&
       a.geometry().geomType() == b.geometry().geomType() &&
       a.geometry().scale() == b.geometry().scale() &&
       a.tags().size() == b.tags().size();
+  }
+
+  // Encode a long such that Arrays.compareUnsigned sorts it in unsigned order (negative values after all positive ones)
+  // by putting the number of bytes first.
+  private static void writeSortableLong(CodedOutputStream out, long value) throws IOException {
+    int bytes = (Long.SIZE - Long.numberOfLeadingZeros(value) + 7) / Byte.SIZE;
+    out.writeRawByte(bytes);
+    for (int shift = (bytes - 1) * Byte.SIZE; shift >= 0; shift -= Byte.SIZE) {
+      out.writeRawByte((byte) (value >>> shift));
+    }
+  }
+
+  private static long readSortableLong(CodedInputStream in) throws IOException {
+    int bytes = in.readRawByte();
+    long value = 0;
+    for (int i = 0; i < bytes; i++) {
+      value = (value << Byte.SIZE) | (in.readRawByte() & 0xff);
+    }
+    return value;
+  }
+
+  private static void writeString(CodedOutputStream out, String value) throws IOException {
+    out.writeRawByte(STRING_VALUE);
+    out.writeStringNoTag(value);
+  }
+
+  private static void writeLong(CodedOutputStream out, long value) throws IOException {
+    out.writeRawByte(LONG_VALUE);
+    out.writeSInt64NoTag(value);
+  }
+
+  private static void writeDouble(CodedOutputStream out, double value) throws IOException {
+    out.writeRawByte(DOUBLE_VALUE);
+    out.writeDoubleNoTag(value);
   }
 
   /** Returns a new feature writer for a single thread to use. Close it once the thread is done writing. */
@@ -546,37 +600,37 @@ public final class FeatureGroup
 
 
     private VectorTile.Feature decodeVectorTileFeature(SortableFeature entry) {
-      try (MessageUnpacker unpacker = MessagePack.newDefaultUnpacker(entry.value())) {
+      var in = CodedInputStream.newInstance(entry.value());
+      try {
         long group;
         if (extractHasGroupFromKey(entry.key())) {
-          group = unpacker.unpackLong();
-          unpacker.unpackInt(); // groupLimit - features over the limit were already discarded
+          group = readSortableLong(in);
+          in.readInt32(); // groupLimit - features over the limit were already discarded
         } else {
           group = VectorTile.Feature.NO_GROUP;
         }
-        long id = unpacker.unpackLong();
-        byte geomTypeAndScale = unpacker.unpackByte();
+        long id = readSortableLong(in);
+        byte geomTypeAndScale = in.readRawByte();
         GeometryType geomType = decodeGeomType(geomTypeAndScale);
         int scale = decodeScale(geomTypeAndScale);
-        int mapSize = unpacker.unpackMapHeader();
+        int mapSize = in.readUInt32();
         Map<String, Object> attrs = HashMap.newHashMap(mapSize);
         for (int i = 0; i < mapSize; i++) {
-          String key = commonValueStrings.decode(unpacker.unpackInt());
-          Value v = unpacker.unpackValue();
-          if (v.isStringValue()) {
-            attrs.put(key, v.asStringValue().asString());
-          } else if (v.isIntegerValue()) {
-            attrs.put(key, v.asIntegerValue().toLong());
-          } else if (v.isFloatValue()) {
-            attrs.put(key, v.asFloatValue().toDouble());
-          } else if (v.isBooleanValue()) {
-            attrs.put(key, v.asBooleanValue().getBoolean());
-          }
+          String key = commonValueStrings.decode(in.readUInt32());
+          byte type = in.readRawByte();
+          attrs.put(key, switch (type) {
+            case STRING_VALUE -> in.readString();
+            case LONG_VALUE -> in.readSInt64();
+            case DOUBLE_VALUE -> in.readDouble();
+            case FALSE_VALUE -> false;
+            case TRUE_VALUE -> true;
+            default -> throw new IllegalStateException("Unknown attribute value type " + type);
+          });
         }
-        int commandSize = unpacker.unpackArrayHeader();
+        int commandSize = in.readUInt32();
         int[] commands = new int[commandSize];
         for (int i = 0; i < commandSize; i++) {
-          commands[i] = unpacker.unpackInt();
+          commands[i] = in.readUInt32();
         }
         String layer = commonLayerStrings.decode(extractLayerIdFromKey(entry.key()));
         return new VectorTile.Feature(
@@ -587,7 +641,7 @@ public final class FeatureGroup
           group
         );
       } catch (IOException e) {
-        throw new IllegalStateException(e);
+        throw new UncheckedIOException(e);
       }
     }
 

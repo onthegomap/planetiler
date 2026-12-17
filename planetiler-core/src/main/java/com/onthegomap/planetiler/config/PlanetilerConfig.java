@@ -238,7 +238,7 @@ public record PlanetilerConfig(
         defaultTempStorage))
       .nodeMapMadvise(processingAdvanced.getBoolean(
         "nodemap_madvise",
-        "use linux madvise(random) for node locations (array only)",
+        "use linux madvise(random) for node locations (mmap storage only)",
         defaultMadvise))
       .multipolygonGeometryStorage(processingAdvanced.getString(
         "multipolygon_geometry_storage",

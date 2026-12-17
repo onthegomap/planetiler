@@ -673,4 +673,78 @@ class FeatureGroupTest {
     assertEquals("mylayer", decoded.getFirst().layer());
     assertEquals(Map.of("k", "v"), decoded.getFirst().tags());
   }
+
+  @Test
+  void testAttributeValuesRoundTrip() {
+    Map<String, Object> attrs = new TreeMap<>();
+    attrs.put("string", "value");
+    attrs.put("empty", "");
+    attrs.put("int", 1);
+    attrs.put("negative", -1_000_000);
+    attrs.put("long", Long.MAX_VALUE);
+    attrs.put("float", 1.5f);
+    attrs.put("double", 2.25);
+    attrs.put("true", true);
+    attrs.put("false", false);
+    attrs.put("other", List.of(1, 2));
+    attrs.put("null", null);
+    put(1, "layer", attrs, newPoint(1, 2));
+    features.prepare();
+    var tile = features.iterator().next().getVectorTile();
+    var feature = VectorTile.decode(tile.encode()).getFirst();
+    assertEquals(Map.of(
+      "string", "value",
+      "empty", "",
+      "int", 1L,
+      "negative", -1_000_000L,
+      "long", Long.MAX_VALUE,
+      "float", 1.5,
+      "double", 2.25,
+      "true", true,
+      "false", false,
+      "other", "[1, 2]"
+    ), feature.tags());
+  }
+
+  @Test
+  void testStringAttributesRoundTrip() {
+    List<String> strings = List.of(
+      "",
+      "caf\u00e9 \u5730\u56f3 \ud83d\uddfa",
+      "x".repeat(127),
+      "x".repeat(128),
+      "\u00e9".repeat(300),
+      // bigger than a staging block, so it gets a block of its own
+      "x".repeat(StagedFeatures.BLOCK_BYTES + 1)
+    );
+    for (int i = 0; i < strings.size(); i++) {
+      put(i, "layer", Map.of("key", strings.get(i)), newPoint(1, 2));
+    }
+    // like String.getBytes(UTF_8), unpaired surrogates become "?"
+    put(strings.size(), "layer", Map.of("key", "unpaired \ud800"), newPoint(1, 2));
+    features.prepare();
+    List<String> actual = new ArrayList<>();
+    for (var tile : features) {
+      actual.add((String) VectorTile.decode(tile.getVectorTile().encode()).getFirst().tags().get("key"));
+    }
+    List<String> expected = new ArrayList<>(strings);
+    expected.add("unpaired ?");
+    assertEquals(expected, actual);
+  }
+
+  @Test
+  void testIdsAndGroupsRoundTripInIdOrder() {
+    List<Long> ids = List.of(Long.MIN_VALUE, -1L, 256L, 0L, Long.MAX_VALUE, 255L, 1L, 1L << 40);
+    for (long featureId : ids) {
+      putWithIdGroupAndSortKey(featureId, 1, "layer", Map.of(), newPoint(1, 2), 0, true, -5, 100);
+    }
+    features.prepare();
+    var decoded = features.iterator().next().getVectorTile().encode();
+    List<Long> actualIds = new ArrayList<>();
+    for (var feature : VectorTile.decode(decoded)) {
+      actualIds.add(feature.id());
+    }
+    // features that tie on everything else come out in ID order, negative IDs last
+    assertEquals(List.of(0L, 1L, 255L, 256L, 1L << 40, Long.MAX_VALUE, Long.MIN_VALUE, -1L), actualIds);
+  }
 }

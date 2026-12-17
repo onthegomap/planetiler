@@ -186,7 +186,8 @@ func parseArgs(cmdline []string, m machine) (command, error) {
 	}
 
 	// Later flags win in the JVM: this default < JAVA_OPTS < --memory < --jvm-args.
-	// msgpack still uses sun.misc.Unsafe memory access, which makes Java print a deprecation warning on every run.
+	// Some dependencies (lz4 compression, parquet's hashing) still use sun.misc.Unsafe memory access, which makes Java
+	// print a deprecation warning when they are used.
 	args := []string{java, "--sun-misc-unsafe-memory-access=allow"}
 	args = append(args, strings.Fields(m.javaOpts)...)
 	if memory != "" {

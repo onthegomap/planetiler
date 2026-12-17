@@ -528,7 +528,6 @@ final class SortedRuns implements DiskBacked, MemoryEstimator.HasEstimate {
 
     @Override
     public void accept(SortableFeature feature) {
-      // TODO: let the feature encoder write into staging directly
       features.inc();
       staged.add(feature.key(), feature.value());
       if (staged.valueBytes() + (long) staged.size() * RECORD_HEADER_BYTES >= maxRunBytes) {

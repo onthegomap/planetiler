@@ -19,7 +19,7 @@ interface PageStore extends Closeable, DiskBacked, MemoryEstimator.HasEstimate {
     return switch (storage) {
       case RAM -> new PageStoreInMemory(null);
       case DIRECT -> new PageStoreInMemory(Arena.ofShared());
-      case MMAP -> new PageStoreMmap(params.path());
+      case MMAP -> new PageStoreMmap(params.path(), params.madvise());
     };
   }
 
