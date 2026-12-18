@@ -23,8 +23,8 @@ import org.junit.jupiter.api.io.TempDir;
 public abstract class LongLongMapTest {
 
   protected LongLongMap map;
-  private LongLongMap.Writer writer;
-  private LongLongMap.BlockWriter block;
+  private LongLongMap.Writer putWriter;
+  private LongLongMap.BlockWriter putBlock;
   private LongLongMap.Reader reader;
 
   protected abstract LongLongMap create(Path path);
@@ -41,18 +41,18 @@ public abstract class LongLongMapTest {
   }
 
   protected void put(long key, long value) {
-    if (writer == null) {
-      writer = map.newWriter();
-      block = writer.newBlock();
+    if (putWriter == null) {
+      putWriter = map.newWriter();
+      putBlock = putWriter.newBlock();
     }
-    block.put(key, value);
+    putBlock.put(key, value);
   }
 
   private void closeWriter() {
-    if (writer != null) {
+    if (putWriter != null) {
       // without closing the block first, like pass 1 when a worker's nodes end in the middle of a PBF block
-      writer.close();
-      writer = null;
+      putWriter.close();
+      putWriter = null;
     }
   }
 
@@ -205,7 +205,8 @@ public abstract class LongLongMapTest {
     }
     var mapReader = map.newReader();
     var keys = new LongArrayList();
-    for (long key : new long[]{400_999, 3, 3, 100_000, 5_000_000, 0, 200_502, 1}) {
+    // 1 << 28 is past the end of the array mmap file, which grows in 1 GB steps
+    for (long key : new long[]{400_999, 3, 3, 100_000, 5_000_000, 0, 200_502, 1, 1L << 28}) {
       keys.add(key);
     }
     mapReader.willNeed(keys);
@@ -213,7 +214,7 @@ public abstract class LongLongMapTest {
     for (long key : new long[]{0, 3, 100_000, 400_999}) {
       assertEquals(valueFor(key), mapReader.get(key), "key " + key);
     }
-    for (long key : new long[]{1, 200_502, 5_000_000}) {
+    for (long key : new long[]{1, 200_502, 5_000_000, 1L << 28}) {
       assertEquals(Long.MIN_VALUE, mapReader.get(key), "key " + key);
     }
   }
@@ -233,6 +234,23 @@ public abstract class LongLongMapTest {
     for (long key = 0; key < 100; key++) {
       assertEquals(valueFor(key), get(key), "key " + key);
     }
+  }
+
+  @Test
+  void testNewBlockClosesOpenBlock() {
+    try (var writer = map.newWriter()) {
+      var first = writer.newBlock();
+      first.put(1, valueFor(1));
+      first.put(2, valueFor(2));
+      var second = writer.newBlock();
+      second.put(100, valueFor(100));
+      second.close();
+      first.close();
+    }
+    for (long key : new long[]{1, 2, 100}) {
+      assertEquals(valueFor(key), get(key), "key " + key);
+    }
+    assertEquals(Long.MIN_VALUE, get(3));
   }
 
   /** Tests for the array maps with writers on parallel threads. */

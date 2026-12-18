@@ -163,7 +163,7 @@ cat planetiler-custommap/planetiler.schema.json | jq -r '.properties.args.proper
 - `sort_max_writers` - Maximum number of threads writing temp feature files at the same time, unless parallel_tmp_io is set
 - `nodemap_type` - Type of node location map
 - `nodemap_storage` - Storage for node location map
-- `nodemap_madvise` - Use linux madvise(random) for node locations
+- `nodemap_madvise` - Use madvise for node locations: random access, and prefetch for the array map (mmap storage only)
 - `multipolygon_geometry_storage` - Storage for multipolygon geometries
 - `multipolygon_geometry_madvise` - Use linux madvise(random) for multiplygon geometries
 - `http_user_agent` - User-Agent header to set when downloading files over HTTP

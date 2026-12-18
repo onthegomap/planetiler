@@ -214,8 +214,8 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
   interface Writer extends AutoCloseable {
 
     /**
-     * Starts the next block of keys (e.g. one block of a sorted input file). Close it before starting the next one. Not
-     * thread safe!
+     * Starts the next block of keys (e.g. one block of a sorted input file), closing the previous one if it is still
+     * open. Not thread safe!
      */
     BlockWriter newBlock();
 
@@ -239,7 +239,7 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
      */
     void put(long key, long value);
 
-    /** Ends this block. Does nothing if its writer was closed first. */
+    /** Ends this block. Does nothing if it was already closed, by its writer or by the writer's next block. */
     @Override
     default void close() {}
   }

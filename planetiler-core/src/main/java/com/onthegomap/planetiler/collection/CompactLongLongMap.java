@@ -412,6 +412,10 @@ final class CompactLongLongMap implements LongLongMap {
 
     @Override
     public BlockWriter newBlock() {
+      // An open block's range has no table in the page yet, and the next block reuses the table arrays.
+      if (openBlock != null) {
+        openBlock.close();
+      }
       openBlock = new Block();
       return openBlock;
     }

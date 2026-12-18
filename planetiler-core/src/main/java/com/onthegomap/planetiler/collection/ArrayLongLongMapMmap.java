@@ -23,26 +23,31 @@ import java.util.Arrays;
  * Each block's keys must be ascending, and must not interleave with any other block's keys.
  */
 class ArrayLongLongMapMmap implements LongLongMap {
-  // File layout: single file with value for key k at byte offset k * 8, in native byte order, 0 for missing keys.
-  // On write, each OsmReader thread has a Writer with a 1MB "window" to write temp keys to, and starts a BlockWriter for each
-  // PBF node block, which contains a contiguous, uninterrupted, ascending set of node IDs. The window gets flushed to
-  // disk when full and when the block ends, so a flush never covers keys from another block.
-  // On read, OsmReader grabs the node IDs needed by ways in a PBF block, passes them to Reader.willNeed which gives
-  // the OS WILLNEED hints for each range of pages we'll need so it can start prefetching them so they are ready later
+  // File layout: a single file with the value for key k at byte offset k * 8, in native byte order, and 0 for missing
+  // keys.
+  //
+  // On write, each OsmReader thread has a Writer with a 1 MB "window" that collects values before they go to the file,
+  // and starts a BlockWriter for each PBF node block, which contains a contiguous, ascending set of node IDs. The
+  // window is flushed to the file when it is full and when the block ends, so a flush never covers keys from another
+  // block.
+  //
+  // On read, OsmReader passes the node IDs that the ways in a PBF block need to Reader.willNeed, which gives the OS a
+  // WILLNEED hint for each run of pages they are on, so it can read them in the background before they are needed.
 
   private static final ValueLayout.OfLong LONG = ValueLayout.JAVA_LONG_UNALIGNED;
   // 1 MB per writer: big enough that a block of densely numbered nodes is one write, small enough to not matter per
   // thread.
   private static final int DEFAULT_WINDOW_KEYS = 1 << 17;
-  // grow file 1GB at a time - it will stay sparse so doesn't actually use that space until bytes are written in that GB
+  // The file grows 1 GB at a time. It stays sparse, so the space only gets used once values are written there.
   private static final long FILE_GROWTH_BYTES = 1L << 30;
 
   private final Path path;
   private final boolean madvise;
   private final int maxKeysPerWindow;
   private final FileChannel writeChannel;
-  // Best-effort cache of pages recently pre-fetched to prevent syscall'ing the same page over and over
-  // recentHintPages[page % length] = page, shared by all readers. The cost of a false negative or positive is low
+  // A best-effort record of recently hinted pages, shared by all readers, so the same page doesn't get a system call
+  // over and over.
+  // recentHintPages[page % length] = page. A lost or stale entry only costs one extra or one missing hint.
   private final long[] recentHintPages = new long[1 << 16];
   private long fileSize = 0;
   private Arena readArena;
@@ -201,12 +206,17 @@ class ArrayLongLongMapMmap implements LongLongMap {
 
   // Holds the window buffer, reused by each block this thread writes.
   private class Writer implements LongLongMap.Writer {
+    private Arena windowArena;
     private MemorySegment window;
     private Block openBlock;
     private boolean closed = false;
 
     @Override
     public BlockWriter newBlock() {
+      // The window is shared, so an open block must be flushed before the next one uses it.
+      if (openBlock != null) {
+        openBlock.close();
+      }
       openBlock = new Block();
       return openBlock;
     }
@@ -218,7 +228,12 @@ class ArrayLongLongMapMmap implements LongLongMap {
         openBlock = null;
       }
       closed = true;
-      window = null;
+      // Pass 1 closes each writer twice (when its worker finishes nodes, then at the end), and an arena only once.
+      if (windowArena != null) {
+        windowArena.close();
+        windowArena = null;
+        window = null;
+      }
     }
 
     // Fills the writer's window with values starting at windowStartKey, and writes the touched part to the file when
@@ -236,9 +251,10 @@ class ArrayLongLongMapMmap implements LongLongMap {
           throw new IllegalArgumentException("Keys must be ascending, " + key + " came after " + lastKey);
         }
         if (window == null) {
-          // Allocated on the first key, so threads that get no nodes cost nothing. Freed by the GC, because a confined
-          // arena would need closing on the thread that allocated it.
-          window = Arena.ofAuto().allocate((long) maxKeysPerWindow << 3);
+          // Allocated on the first key, so threads that get no nodes cost nothing. Off-heap, so FileChannel.write
+          // doesn't copy it into a temporary direct buffer. Confined, since a writer is used and closed by one thread.
+          windowArena = Arena.ofConfined();
+          window = windowArena.allocate((long) maxKeysPerWindow << 3);
         }
         if (windowStartKey < 0 || key - windowStartKey >= maxKeysPerWindow) {
           flush();
