@@ -1,93 +1,64 @@
 package com.onthegomap.planetiler.collection;
 
-import static com.onthegomap.planetiler.util.Exceptions.throwFatalException;
 import static java.nio.file.StandardOpenOption.CREATE;
 import static java.nio.file.StandardOpenOption.WRITE;
 
-import com.onthegomap.planetiler.stats.ProcessInfo;
+import com.carrotsearch.hppc.LongArrayList;
 import com.onthegomap.planetiler.util.FileUtils;
 import com.onthegomap.planetiler.util.Madvise;
-import com.onthegomap.planetiler.util.SlidingWindow;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * A map from sequential {@code long} keys to {@code long} values backed by a file on disk where the key defines the
- * offset in the input file.
+ * A map from {@code long} keys to {@code long} values stored in a file on disk at offset {@code key * 8}, then
+ * memory-mapped for reads.
  * <p>
- * During write phase, values are stored in a sliding window of {@link ByteBuffer ByteBuffers} and flushed to disk when
- * the segment slides out of the window. During read phase, the file is memory-mapped and read.
+ * Each block's keys must be ascending, and must not interleave with any other block's keys.
  */
 class ArrayLongLongMapMmap implements LongLongMap {
-  // Big-endian to match the heap ByteBuffers the writers fill.
-  private static final ValueLayout.OfLong LONG = ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
+  // File layout: single file with value for key k at byte offset k * 8, in native byte order, 0 for missing keys.
+  // On write, each OsmReader thread has a Writer with a 1MB "window" to write temp keys to, and starts a BlockWriter for each
+  // PBF node block, which contains a contiguous, uninterrupted, ascending set of node IDs. The window gets flushed to
+  // disk when full and when the block ends, so a flush never covers keys from another block.
+  // On read, OsmReader grabs the node IDs needed by ways in a PBF block, passes them to Reader.willNeed which gives
+  // the OS WILLNEED hints for each range of pages we'll need so it can start prefetching them so they are ready later
 
-  /*
-   * In order to limit the number of in-memory segments during writes and ensure liveliness, keep track
-   * of the current segment index that each worker is working on in the "segments" array. Then use
-   * slidingWindow to make threads that try to allocate new segments wait until old segments are
-   * finished. Also use bufferPool blocking queue to limit the total amount of memory used and avoid OOM
-   * errors allocating large slabs of memory while running.
-   *
-   * TODO: extract maintaining segments list into a separate utility?
-   */
+  private static final ValueLayout.OfLong LONG = ValueLayout.JAVA_LONG_UNALIGNED;
+  // 1 MB per writer: big enough that a block of densely numbered nodes is one write, small enough to not matter per
+  // thread.
+  private static final int DEFAULT_WINDOW_KEYS = 1 << 17;
+  // grow file 1GB at a time - it will stay sparse so doesn't actually use that space until bytes are written in that GB
+  private static final long FILE_GROWTH_BYTES = 1L << 30;
 
-  // 32MB per chunk
-  private static final int DEFAULT_SEGMENT_BITS = 25;
-  // work on up to 5GB of data at a time
-  private static final long MAX_BYTES_TO_USE = 5_000_000_000L;
-  private final boolean madvise;
-  private final int segmentBits;
-  private final SlidingWindow slidingWindow;
   private final Path path;
-  private final CopyOnWriteArrayList<AtomicInteger> segments = new CopyOnWriteArrayList<>();
-  private final ConcurrentHashMap<Integer, Segment> writeBuffers = new ConcurrentHashMap<>();
-  private final BlockingQueue<ByteBuffer> bufferPool;
-  private FileChannel writeChannel;
+  private final boolean madvise;
+  private final int maxKeysPerWindow;
+  private final FileChannel writeChannel;
+  // Best-effort cache of pages recently pre-fetched to prevent syscall'ing the same page over and over
+  // recentHintPages[page % length] = page, shared by all readers. The cost of a false negative or positive is low
+  private final long[] recentHintPages = new long[1 << 16];
+  private long fileSize = 0;
   private Arena readArena;
   private MemorySegment file;
-  private volatile int tail = 0;
   private volatile boolean initialized = false;
+  private final Object growFileLock = new Object();
 
   ArrayLongLongMapMmap(Path path, boolean madvise) {
-    this(
-      path,
-      DEFAULT_SEGMENT_BITS,
-      guessPendingChunkLimit(1L << DEFAULT_SEGMENT_BITS),
-      madvise
-    );
+    this(path, DEFAULT_WINDOW_KEYS, madvise);
   }
 
-  ArrayLongLongMapMmap(Path path, int segmentBits, int maxPendingSegments, boolean madvise) {
-    if (segmentBits < 3) {
-      throw new IllegalArgumentException("Segment size must be a multiple of 8, got 2^" + segmentBits);
-    }
-    this.bufferPool = new ArrayBlockingQueue<>(maxPendingSegments);
-    // pre-allocate byte buffers to avoid later OOM errors allocating large slabs of memory
-    for (int i = 0; i < maxPendingSegments; i++) {
-      bufferPool.add(ByteBuffer.allocate(1 << segmentBits));
-    }
-    this.madvise = madvise;
-    this.segmentBits = segmentBits;
-    slidingWindow = new SlidingWindow(maxPendingSegments);
+  ArrayLongLongMapMmap(Path path, int maxKeysPerWindow, boolean madvise) {
     this.path = path;
+    this.madvise = madvise;
+    this.maxKeysPerWindow = maxKeysPerWindow;
+    Arrays.fill(recentHintPages, -1);
     try {
       writeChannel = FileChannel.open(path, WRITE, CREATE);
     } catch (IOException e) {
@@ -95,37 +66,8 @@ class ArrayLongLongMapMmap implements LongLongMap {
     }
   }
 
-  private static int guessPendingChunkLimit(long chunkSize) {
-    int minChunks = 1;
-    int maxChunks = (int) (MAX_BYTES_TO_USE / chunkSize);
-    int targetChunks = (int) (ProcessInfo.getMaxMemoryBytes() * 0.5d / chunkSize);
-    return Math.clamp(targetChunks, minChunks, maxChunks);
-  }
-
-  public void init() {
-    try {
-      for (Integer oldKey : writeBuffers.keySet()) {
-        if (oldKey < Integer.MAX_VALUE) {
-          // no one else needs this segment, flush it
-          var toFlush = writeBuffers.remove(oldKey);
-          if (toFlush != null) {
-            toFlush.flushToDisk();
-          }
-        }
-      }
-      writeChannel.close();
-      readArena = Arena.ofShared();
-      file = FileUtils.mapReadOnly(path, readArena);
-      if (madvise) {
-        Madvise.advise(file, Madvise.Advice.RANDOM);
-      }
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
-  }
-
   @Override
-  public Writer newWriter() {
+  public LongLongMap.Writer newWriter() {
     return new Writer();
   }
 
@@ -133,7 +75,16 @@ class ArrayLongLongMapMmap implements LongLongMap {
     if (!initialized) {
       synchronized (this) {
         if (!initialized) {
-          init();
+          try {
+            writeChannel.close();
+            readArena = Arena.ofShared();
+            file = FileUtils.mapReadOnly(path, readArena);
+          } catch (IOException e) {
+            throw new UncheckedIOException(e);
+          }
+          if (madvise) {
+            Madvise.advise(file, Madvise.Advice.RANDOM);
+          }
           initialized = true;
         }
       }
@@ -147,11 +98,14 @@ class ArrayLongLongMapMmap implements LongLongMap {
   }
 
   @Override
+  public boolean prefetches() {
+    return madvise && Madvise.pageSize() > 0;
+  }
+
+  @Override
   public Reader newReader() {
     initOnce();
-    // Store volatile file in local variable so reads can be much faster
-    MemorySegment mapped = file;
-    return key -> get(mapped, key);
+    return new MmapReader(file);
   }
 
   private static long get(MemorySegment file, long key) {
@@ -169,200 +123,163 @@ class ArrayLongLongMapMmap implements LongLongMap {
   }
 
   @Override
-  public long estimateMemoryUsageBytes() {
-    return 0;
-  }
-
-  @Override
-  public void close() throws IOException {
+  public synchronized void close() throws IOException {
     if (readArena != null) {
       readArena.close();
       readArena = null;
     }
-    if (writeChannel != null) {
-      writeChannel.close();
-      writeChannel = null;
-    }
+    writeChannel.close();
     FileUtils.delete(path);
   }
 
-  /**
-   * Instructions that tell a thread which segments must be flushed, and which must be allocated before any threads can
-   * start writing to the result segment.
-   */
-  private static class SegmentActions {
-    private final List<Segment> flush = new ArrayList<>();
-    private final List<Segment> allocate = new ArrayList<>();
-    private Segment result = null;
-    private boolean done = false;
+  private class MmapReader implements Reader {
+    private final MemorySegment mapped;
+    private final long pageBytes = Madvise.pageSize();
+    private long[] pages = new long[0];
 
-    void setResult(Segment result) {
-      this.result = result;
-    }
-
-    void perform() {
-      if (!done) {
-        // if this thread is allocating a new segment, then wait on allocating it
-        // if this thread is just using one, then wait for it to become available
-        flush.forEach(Segment::flushToDisk);
-        allocate.forEach(Segment::allocate);
-        done = true;
-      }
-    }
-
-    ByteBuffer awaitBuffer() {
-      return result.await();
-    }
-  }
-
-  /**
-   * A segment of the storage file that threads can update in parallel, and can be flushed to disk when all threads are
-   * done writing to it.
-   */
-  private class Segment {
-
-    private final int id;
-    private final long offset;
-    private CompletableFuture<ByteBuffer> result = new CompletableFuture<>();
-
-    private Segment(int id) {
-      this.offset = ((long) id) << segmentBits;
-      this.id = id;
+    MmapReader(MemorySegment mapped) {
+      this.mapped = mapped;
     }
 
     @Override
-    public String toString() {
-      return "Segment[" + id + ']';
+    public long get(long key) {
+      return ArrayLongLongMapMmap.get(mapped, key);
     }
 
-    ByteBuffer await() {
-      try {
-        return result.get();
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        return throwFatalException(e);
-      } catch (ExecutionException e) {
-        return throwFatalException(e);
+    @Override
+    public void willNeed(LongArrayList keys) {
+      if (!prefetches()) {
+        return;
       }
-    }
-
-    void allocate() {
-      slidingWindow.waitUntilInsideWindow(id);
-      try {
-        result.complete(bufferPool.take());
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throwFatalException(e);
+      if (pages.length < keys.size()) {
+        pages = new long[keys.size()];
       }
+      long numPages = Math.ceilDiv(mapped.byteSize(), pageBytes);
+      int numHintPages = 0;
+      long prev = -1;
+      for (int i = 0; i < keys.size(); i++) {
+        long page = (keys.get(i) << 3) / pageBytes;
+        if (page != prev && page < numPages) {
+          pages[numHintPages++] = prev = page;
+        }
+      }
+      Arrays.sort(pages, 0, numHintPages);
+      long runStart = -1;
+      long runEnd = -1;
+      for (int i = 0; i < numHintPages; i++) {
+        long page = pages[i];
+        if (page >= runEnd && !checkIfRecentlyHinted(page)) {
+          if (page != runEnd) {
+            // end of a run of pages we'll need, make the hint now
+            hint(runStart, runEnd);
+            runStart = page;
+          }
+          runEnd = page + 1;
+        }
+      }
+      hint(runStart, runEnd);
     }
 
-    void flushToDisk() {
-      try {
-        ByteBuffer buffer = result.get();
-        writeChannel.write(buffer, offset);
-        result = null;
-        // return buffer to the pool
-        buffer.clear();
-        Arrays.fill(buffer.array(), (byte) 0);
-        bufferPool.add(buffer);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throwFatalException(e);
-      } catch (IOException e) {
-        throw new UncheckedIOException(e);
-      } catch (ExecutionException e) {
-        throwFatalException(e);
+    // Also records the page as hinted.
+    private boolean checkIfRecentlyHinted(long page) {
+      int hash = (int) page & (recentHintPages.length - 1);
+      if (recentHintPages[hash] == page) {
+        return true;
+      }
+      recentHintPages[hash] = page;
+      return false;
+    }
+
+    private void hint(long startPage, long endPage) {
+      if (startPage >= 0) {
+        long offset = startPage * pageBytes;
+        long length = Math.min(mapped.byteSize(), endPage * pageBytes) - offset;
+        Madvise.advise(mapped.asSlice(offset, length), Madvise.Advice.WILLNEED);
       }
     }
   }
 
-  /** Handle for a single worker thread to write values in parallel with other workers. */
+  // Holds the window buffer, reused by each block this thread writes.
   private class Writer implements LongLongMap.Writer {
-    final AtomicInteger currentSeg = new AtomicInteger(0);
-    long lastSegment = -1;
-    long segmentOffset = -1;
-    ByteBuffer buffer = null;
+    private MemorySegment window;
+    private Block openBlock;
+    private boolean closed = false;
 
-    Writer() {
-      segments.add(currentSeg);
+    @Override
+    public BlockWriter newBlock() {
+      openBlock = new Block();
+      return openBlock;
     }
 
     @Override
     public void close() {
-      SegmentActions actions = advanceTo(Integer.MAX_VALUE);
-      actions.perform();
-    }
-
-    @Override
-    public void put(long key, long value) {
-      long offset = key << 3;
-      long segment = offset >>> segmentBits;
-      // this thread is moving onto the next segment, so coordinate with other threads to allocate
-      // a new buffer if necessary while limiting maximum number of segments held in-memory
-      if (segment > lastSegment) {
-        if (segment >= Integer.MAX_VALUE) {
-          throw new IllegalArgumentException("Segment " + segment + " > Integer.MAX_VALUE");
-        }
-        SegmentActions actions = advanceTo((int) segment);
-        // iterate through the tail-end and free up chunks that aren't needed anymore
-        actions.perform();
-
-        // wait on adding a new buffer to head until the number of pending buffers is small enough
-        buffer = actions.awaitBuffer();
-        lastSegment = segment;
-        segmentOffset = segment << segmentBits;
-      } else if (segment < lastSegment) {
-        throw new IllegalStateException("Out-of-order insertions not allowed");
+      if (openBlock != null) {
+        openBlock.close();
+        openBlock = null;
       }
-      buffer.putLong((int) (offset - segmentOffset), value);
+      closed = true;
+      window = null;
     }
 
-    private SegmentActions advanceTo(int value) {
-      synchronized (ArrayLongLongMapMmap.this) {
-        currentSeg.set(value);
-        SegmentActions result = new SegmentActions();
-        var min = segments.stream().mapToInt(AtomicInteger::get).min().orElseThrow();
-        if (min == Integer.MAX_VALUE) {
-          // all workers are done, flush everything
-          result.flush.addAll(writeBuffers.values());
-          writeBuffers.clear();
-          tail = min;
-          bufferPool.clear();
-        } else if (value == Integer.MAX_VALUE) {
-          // this worker is done, advance tail to min
-          for (Integer key : writeBuffers.keySet()) {
-            if (key < min) {
-              var segment = writeBuffers.remove(key);
-              if (segment != null) {
-                result.flush.add(segment);
-              }
-            }
-          }
-          tail = min;
-        } else {
-          // if the tail segment just finished, then advance the tail and flush all pending segments
-          while (tail < min) {
-            if (writeBuffers.containsKey(tail)) {
-              var segment = writeBuffers.remove(tail);
-              if (segment != null) {
-                result.flush.add(segment);
-              }
-            }
-            tail++;
-          }
-          Segment segment = writeBuffers.computeIfAbsent(value, id -> {
-            var seg = new Segment(id);
-            result.allocate.add(seg);
-            return seg;
-          });
-          result.setResult(segment);
-        }
+    // Fills the writer's window with values starting at windowStartKey, and writes the touched part to the file when
+    // the next key is past the window and when the block ends.
+    private final class Block implements BlockWriter {
+      private long windowStartKey = -1;
+      private long lastKey = -1;
 
-        // let workers waiting to allocate new segments to the head of the sliding window proceed
-        // NOTE: the buffer hasn't been returned yet, so the bufferPool blocking queue will cause
-        // those workers to wait until the buffer is available.
-        slidingWindow.advanceTail(tail);
-        return result;
+      @Override
+      public void put(long key, long value) {
+        if (closed) {
+          throw new IllegalStateException("Cannot write to a block after its writer was closed");
+        }
+        if (key <= lastKey) {
+          throw new IllegalArgumentException("Keys must be ascending, " + key + " came after " + lastKey);
+        }
+        if (window == null) {
+          // Allocated on the first key, so threads that get no nodes cost nothing. Freed by the GC, because a confined
+          // arena would need closing on the thread that allocated it.
+          window = Arena.ofAuto().allocate((long) maxKeysPerWindow << 3);
+        }
+        if (windowStartKey < 0 || key - windowStartKey >= maxKeysPerWindow) {
+          flush();
+          windowStartKey = key;
+        }
+        window.set(LONG, (key - windowStartKey) << 3, value);
+        lastKey = key;
+      }
+
+      @Override
+      public void close() {
+        flush();
+      }
+
+      private void flush() {
+        if (windowStartKey < 0) {
+          return;
+        }
+        long length = (lastKey - windowStartKey + 1) << 3;
+        MemorySegment touched = window.asSlice(0, length);
+        long positionInFile = windowStartKey << 3;
+        try {
+          growFileTo(positionInFile + length);
+          FileUtils.writeFully(writeChannel, positionInFile, touched.asByteBuffer());
+        } catch (IOException e) {
+          throw new UncheckedIOException(e);
+        }
+        touched.fill((byte) 0);
+        windowStartKey = -1;
+      }
+
+      // One lock for all writers, so two writers never both extend the file and one's 1-byte write can't land on
+      // values another already wrote.
+      private void growFileTo(long end) throws IOException {
+        synchronized (growFileLock) {
+          if (end > fileSize) {
+            long newSize = (end / FILE_GROWTH_BYTES + 1) * FILE_GROWTH_BYTES;
+            writeChannel.write(ByteBuffer.allocate(1), newSize - 1);
+            fileSize = newSize;
+          }
+        }
       }
     }
   }

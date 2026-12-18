@@ -79,16 +79,16 @@ abstract class CompactLongLongMapTest extends LongLongMapTest {
   @Test
   void blocksSplitBetweenWriters() {
     // Like pass 1's worker threads, but on one thread so the order is fixed: three writers take turns writing 10-key
-    // ranges, so most 64-key blocks are split between two or three of them.
+    // blocks, so most 64-key blocks are split between two or three of them.
     var writers = List.of(map.newWriter(), map.newWriter(), map.newWriter());
     for (long start = 0; start < 3_000; start += 10) {
-      var writer = writers.get((int) (start / 10 % writers.size()));
-      for (long key = start; key < start + 10; key++) {
-        if (key % 10 != 5) {
-          writer.put(key, valueFor(key));
+      try (var block = writers.get((int) (start / 10 % writers.size())).newBlock()) {
+        for (long key = start; key < start + 10; key++) {
+          if (key % 10 != 5) {
+            block.put(key, valueFor(key));
+          }
         }
       }
-      writer.finishBlock();
     }
     writers.forEach(LongLongMap.Writer::close);
     for (long key = 0; key < 3_000; key++) {
@@ -121,21 +121,24 @@ abstract class CompactLongLongMapTest extends LongLongMapTest {
   }
 
   @Test
-  void keysMustAscendBetweenFinishBlocks() {
+  void keysMustAscendInBlock() {
     try (var writer = map.newWriter()) {
-      writer.put(10, 1);
-      writer.finishBlock();
-      writer.put(5, 2);
-      assertThrows(IllegalArgumentException.class, () -> writer.put(5, 3));
+      try (var block = writer.newBlock()) {
+        block.put(10, 1);
+      }
+      var block = writer.newBlock();
+      block.put(5, 2);
+      assertThrows(IllegalArgumentException.class, () -> block.put(5, 3));
     }
   }
 
   @Test
   void overlappingWritersFailOnRead() {
     try (var writer1 = map.newWriter(); var writer2 = map.newWriter()) {
-      writer1.put(1, 1);
-      writer1.put(100, 2);
-      writer2.put(50, 3);
+      var block1 = writer1.newBlock();
+      block1.put(1, 1);
+      block1.put(100, 2);
+      writer2.newBlock().put(50, 3);
     }
     var error = assertThrows(IllegalStateException.class, () -> map.get(1));
     assertTrue(error.getMessage().contains("sorted"), error.getMessage());
@@ -146,18 +149,28 @@ abstract class CompactLongLongMapTest extends LongLongMapTest {
     put(1, 1);
     assertEquals(1, get(1));
     var writer = map.newWriter();
-    writer.put(2, 2);
+    writer.newBlock().put(2, 2);
     assertThrows(IllegalStateException.class, writer::close);
   }
 
   @Test
-  void closeAndFinishBlockTwice() {
+  void closeTwice() {
     var writer = map.newWriter();
-    writer.put(1, 1);
+    var block = writer.newBlock();
+    block.put(1, 1);
     writer.close();
-    writer.finishBlock();
+    block.close();
     writer.close();
     assertEquals(1, get(1));
+  }
+
+  @Test
+  void putAfterWriterClosedFails() {
+    var writer = map.newWriter();
+    var block = writer.newBlock();
+    block.put(1, 1);
+    writer.close();
+    assertThrows(IllegalStateException.class, () -> block.put(2, 2));
   }
 
   static class RamTest extends CompactLongLongMapTest {

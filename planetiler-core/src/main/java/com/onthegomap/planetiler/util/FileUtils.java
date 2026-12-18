@@ -465,9 +465,18 @@ public class FileUtils {
    */
   public static void writeFully(FileChannel channel, long position, byte[] bytes, int offset, int length)
     throws IOException {
-    var buffer = ByteBuffer.wrap(bytes, offset, length);
+    writeFully(channel, position, ByteBuffer.wrap(bytes, offset, length));
+  }
+
+  /**
+   * Writes the remaining bytes of {@code buffer} to {@code channel} at {@code position}.
+   * <p>
+   * Safe to call from several threads at once for different positions.
+   */
+  public static void writeFully(FileChannel channel, long position, ByteBuffer buffer) throws IOException {
+    int start = buffer.position();
     while (buffer.hasRemaining()) {
-      channel.write(buffer, position + buffer.position() - offset);
+      channel.write(buffer, position + buffer.position() - start);
     }
   }
 
