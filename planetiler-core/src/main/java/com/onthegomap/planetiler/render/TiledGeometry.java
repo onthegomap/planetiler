@@ -17,10 +17,6 @@ THIS SOFTWARE.
  */
 package com.onthegomap.planetiler.render;
 
-import com.carrotsearch.hppc.IntObjectMap;
-import com.carrotsearch.hppc.cursors.IntCursor;
-import com.carrotsearch.hppc.cursors.IntObjectCursor;
-import com.onthegomap.planetiler.collection.Hppc;
 import com.onthegomap.planetiler.collection.IntRangeSet;
 import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
@@ -347,9 +343,9 @@ public class TiledGeometry {
          *  | | | |-|-|
          *  | | | | | |
          */
-        IntObjectMap<List<MutableCoordinateSequence>> xSlices = sliceX(segment);
-        for (IntObjectCursor<List<MutableCoordinateSequence>> xCursor : xSlices) {
-          int x = xCursor.key + xOffset;
+        TileSlices<List<MutableCoordinateSequence>> xSlices = sliceX(segment);
+        for (int segmentX : xSlices.indexes()) {
+          int x = segmentX + xOffset;
           // skip processing content past the edge of the world, but return that we saw it
           if (x >= maxTilesAtThisZoom) {
             overflow.add(Direction.RIGHT);
@@ -360,7 +356,7 @@ public class TiledGeometry {
              * Step 2 in the striped clipping algorithm: split each vertical column x slice into horizontal slices
              * representing the row for each Y coordinate.
              */
-            for (CoordinateSequence stripeSegment : xCursor.value) {
+            for (CoordinateSequence stripeSegment : xSlices.get(segmentX)) {
               // sliceY only stores content for rings of a polygon, need to store the
               // filled tiles that it spanned separately
               IntRangeSet filledYRange = sliceY(stripeSegment, x, isOuterRing, inProgressShapes);
@@ -403,11 +399,20 @@ public class TiledGeometry {
    * Returns a map from X coordinate to segments of this geometry that cross the vertical column formed by all tiles
    * where {@code x=x}.
    */
-  private IntObjectMap<List<MutableCoordinateSequence>> sliceX(CoordinateSequence segment) {
+  private TileSlices<List<MutableCoordinateSequence>> sliceX(CoordinateSequence segment) {
     double leftLimit = -buffer;
     double rightLimit = 1 + buffer;
-    IntObjectMap<List<MutableCoordinateSequence>> newGeoms = Hppc.newIntObjectHashMap();
-    IntObjectMap<MutableCoordinateSequence> xSlices = Hppc.newIntObjectHashMap();
+    double segmentMinX = Double.POSITIVE_INFINITY;
+    double segmentMaxX = Double.NEGATIVE_INFINITY;
+    for (int i = 0; i < segment.size(); i++) {
+      double x = segment.getX(i);
+      segmentMinX = Math.min(segmentMinX, x);
+      segmentMaxX = Math.max(segmentMaxX, x);
+    }
+    int firstX = (int) Math.floor(segmentMinX - neighborBuffer);
+    int lastX = (int) Math.floor(segmentMaxX + neighborBuffer);
+    TileSlices<List<MutableCoordinateSequence>> newGeoms = TileSlices.forRange(firstX, lastX);
+    TileSlices<MutableCoordinateSequence> xSlices = TileSlices.forRange(firstX, lastX);
     int end = segment.size() - 1;
     for (int i = 0; i < end; i++) {
       double ax = segment.getX(i);
@@ -483,14 +488,13 @@ public class TiledGeometry {
 
     // close the polygons if endpoints are not the same after clipping
     if (area) {
-      for (IntObjectCursor<MutableCoordinateSequence> cursor : xSlices) {
-        cursor.value.closeRing();
+      xSlices.forEachValue(MutableCoordinateSequence::closeRing);
+    }
+    for (int x : newGeoms.indexes()) {
+      if (!extents.testX(wrapX(x, maxTilesAtThisZoom))) {
+        newGeoms.remove(x);
       }
     }
-    newGeoms.removeAll((x, value) -> {
-      int wrapped = wrapX(x, maxTilesAtThisZoom);
-      return !extents.testX(wrapped);
-    });
     return newGeoms;
   }
 
@@ -511,10 +515,19 @@ public class TiledGeometry {
     IntRangeSet rightFilled = null;
     IntRangeSet leftFilled = null;
 
-    IntObjectMap<MutableCoordinateSequence> ySlices = Hppc.newIntObjectHashMap();
     if (x < 0 || x >= maxTilesAtThisZoom) {
       return null;
     }
+    double stripeMinY = Double.POSITIVE_INFINITY;
+    double stripeMaxY = Double.NEGATIVE_INFINITY;
+    for (int i = 0; i < stripeSegment.size(); i++) {
+      double y = stripeSegment.getY(i);
+      stripeMinY = Math.min(stripeMinY, y);
+      stripeMaxY = Math.max(stripeMaxY, y);
+    }
+    TileSlices<MutableCoordinateSequence> ySlices = TileSlices.forRange(
+      Math.max(extents.minY(), (int) Math.floor(stripeMinY - neighborBuffer)),
+      Math.min(extents.maxY() - 1, (int) Math.floor(stripeMaxY + neighborBuffer)));
 
     // keep a record of filled tiles that we skipped because an edge of the polygon that gets processed
     // later may intersect the edge of a filled tile, and we'll need to replay all the edges we skipped
@@ -547,8 +560,8 @@ public class TiledGeometry {
           if (onRightEdge || onLeftEdge) {
             if (tileYsWithDetail == null) {
               tileYsWithDetail = new TreeSet<>();
-              for (IntCursor cursor : ySlices.keys()) {
-                tileYsWithDetail.add(cursor.value);
+              for (int yWithDetail : ySlices.indexes()) {
+                tileYsWithDetail.add(yWithDetail);
               }
             }
             Integer next = tileYsWithDetail.ceiling(y);
@@ -690,9 +703,7 @@ public class TiledGeometry {
     }
     // close the polygons if endpoints are not the same after clipping
     if (area) {
-      for (IntObjectCursor<MutableCoordinateSequence> cursor : ySlices) {
-        cursor.value.closeRing();
-      }
+      ySlices.forEachValue(MutableCoordinateSequence::closeRing);
     }
     // a tile is filled if we skipped over the entire left and right side of it while processing a polygon
     return rightFilled != null ? rightFilled.intersect(leftFilled) : null;
