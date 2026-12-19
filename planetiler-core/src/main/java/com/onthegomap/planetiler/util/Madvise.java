@@ -66,6 +66,11 @@ public final class Madvise {
     }
   }
 
+  /** Returns the operating system's memory page size in bytes, or 0 if {@code posix_madvise} isn't available. */
+  public static long pageSize() {
+    return POSIX_MADVISE == null ? 0 : PAGE_SIZE;
+  }
+
   /**
    * Tells the operating system that {@code segment}, a memory-mapped file, will be read following {@code advice}.
    *

@@ -44,7 +44,7 @@ class ArrayLongLongMapRam implements LongLongMap {
 
   @Override
   public Writer newWriter() {
-    return new Writer() {
+    return () -> new BlockWriter() {
 
       long lastSegment = -1;
       long segmentOffset = -1;

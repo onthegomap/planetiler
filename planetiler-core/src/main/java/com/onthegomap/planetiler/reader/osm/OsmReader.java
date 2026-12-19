@@ -198,68 +198,69 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
       var phases = pass1Phaser.forWorker()
         .whenWorkerFinishes(OsmPhaser.Phase.NODES, nodeWriter::close);
       for (var block : blocks) {
-        for (OsmElement element : block) {
-          if (element.id() < 0) {
-            throw new IllegalArgumentException("Negative OSM element IDs not supported: " + element);
-          }
-          if (element instanceof OsmElement.Node node) {
-            phases.arriveAndWaitForOthers(OsmPhaser.Phase.NODES);
-            try {
-              profile.preprocessOsmNode(node);
-            } catch (Exception e) {
-              LOGGER.error("Error preprocessing OSM node {}", node.id(), e);
+        try (var nodeBlock = nodeWriter.newBlock()) {
+          for (OsmElement element : block) {
+            if (element.id() < 0) {
+              throw new IllegalArgumentException("Negative OSM element IDs not supported: " + element);
             }
-            // TODO allow limiting node storage to only ones that profile cares about
-            nodeWriter.put(node.id(), node.encodedLocation());
-          } else if (element instanceof OsmElement.Way way) {
-            phases.arriveAndWaitForOthers(OsmPhaser.Phase.WAYS);
-            try {
-              profile.preprocessOsmWay(way);
-              if (profile.splitOsmWayAtIntersections(way)) {
-                waySplitWriter.addWay(way.nodes());
+            if (element instanceof OsmElement.Node node) {
+              phases.arriveAndWaitForOthers(OsmPhaser.Phase.NODES);
+              try {
+                profile.preprocessOsmNode(node);
+              } catch (Exception e) {
+                LOGGER.error("Error preprocessing OSM node {}", node.id(), e);
               }
-            } catch (Exception e) {
-              LOGGER.error("Error preprocessing OSM way {}", way.id(), e);
-            }
-            threadLocalMaxWayId = Math.max(threadLocalMaxWayId, way.id());
-          } else if (element instanceof OsmElement.Relation relation) {
-            phases.arrive(OsmPhaser.Phase.RELATIONS);
-            try {
-              List<OsmRelationInfo> infos = profile.preprocessOsmRelation(relation);
-              if (infos != null && !infos.isEmpty()) {
-                synchronized (wayToRelationsLock) {
-                  for (OsmRelationInfo info : infos) {
-                    relationInfo.put(relation.id(), info);
-                    relationInfoSizes.addAndGet(info.estimateMemoryUsageBytes());
-                  }
-                  for (var member : relation.members()) {
-                    var type = member.type();
-                    // TODO handle nodes in relations
-                    if (type == OsmElement.Type.WAY) {
-                      wayToRelations.put(member.ref(), encodeRelationMembership(member.role(), relation.id()));
-                    } else if (type == OsmElement.Type.RELATION) {
-                      relationToParentRelations.put(member.ref(),
-                        encodeRelationMembership(member.role(), relation.id()));
+              // TODO allow limiting node storage to only ones that profile cares about
+              nodeBlock.put(node.id(), node.encodedLocation());
+            } else if (element instanceof OsmElement.Way way) {
+              phases.arriveAndWaitForOthers(OsmPhaser.Phase.WAYS);
+              try {
+                profile.preprocessOsmWay(way);
+                if (profile.splitOsmWayAtIntersections(way)) {
+                  waySplitWriter.addWay(way.nodes());
+                }
+              } catch (Exception e) {
+                LOGGER.error("Error preprocessing OSM way {}", way.id(), e);
+              }
+              threadLocalMaxWayId = Math.max(threadLocalMaxWayId, way.id());
+            } else if (element instanceof OsmElement.Relation relation) {
+              phases.arrive(OsmPhaser.Phase.RELATIONS);
+              try {
+                List<OsmRelationInfo> infos = profile.preprocessOsmRelation(relation);
+                if (infos != null && !infos.isEmpty()) {
+                  synchronized (wayToRelationsLock) {
+                    for (OsmRelationInfo info : infos) {
+                      relationInfo.put(relation.id(), info);
+                      relationInfoSizes.addAndGet(info.estimateMemoryUsageBytes());
+                    }
+                    for (var member : relation.members()) {
+                      var type = member.type();
+                      // TODO handle nodes in relations
+                      if (type == OsmElement.Type.WAY) {
+                        wayToRelations.put(member.ref(), encodeRelationMembership(member.role(), relation.id()));
+                      } else if (type == OsmElement.Type.RELATION) {
+                        relationToParentRelations.put(member.ref(),
+                          encodeRelationMembership(member.role(), relation.id()));
+                      }
                     }
                   }
                 }
+              } catch (Exception e) {
+                LOGGER.error("Error preprocessing OSM relation {}", relation.id(), e);
               }
-            } catch (Exception e) {
-              LOGGER.error("Error preprocessing OSM relation {}", relation.id(), e);
-            }
-            // TODO allow limiting multipolygon storage to only ones that profile cares about
-            if (isMultipolygon(relation)) {
-              synchronized (waysInMultipolygonLock) {
-                for (var member : relation.members()) {
-                  if (member.type() == OsmElement.Type.WAY) {
-                    waysInMultipolygon.add(member.ref());
+              // TODO allow limiting multipolygon storage to only ones that profile cares about
+              if (isMultipolygon(relation)) {
+                synchronized (waysInMultipolygonLock) {
+                  for (var member : relation.members()) {
+                    if (member.type() == OsmElement.Type.WAY) {
+                      waysInMultipolygon.add(member.ref());
+                    }
                   }
                 }
               }
             }
           }
         }
-        nodeWriter.finishBlock();
         PASS1_BLOCKS.inc();
       }
       phases.close();
@@ -283,6 +284,7 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
     int processThreads = config.featureProcessThreads();
     long splitWayMultiplier = getSplitWayMultiplier(maxWayId.get());
     boolean processUntaggedNodes = profile.processUntaggedOsmNodes();
+    boolean prefetchNodes = nodeLocationDb.prefetches();
     Counter.MultiThreadCounter blocksProcessed = Counter.newMultiThreadCounter();
     // track relation count separately because they get enqueued onto the distributor near the end
     Counter.MultiThreadCounter relationsProcessed = Counter.newMultiThreadCounter();
@@ -317,8 +319,13 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
             }
             rels.inc();
           });
+          var nodesToPrefetch = new LongArrayList();
           for (var block : prev) {
-            for (var element : block.decodeElements()) {
+            var elements = block.decodeElements();
+            if (prefetchNodes) {
+              elements = prefetchWayNodes(elements, nodeLocations, nodesToPrefetch);
+            }
+            for (var element : elements) {
               if (element instanceof OsmElement.Node node) {
                 phaser.arrive(OsmPhaser.Phase.NODES);
                 if (processUntaggedNodes || !node.tags().isEmpty()) {
@@ -481,6 +488,27 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
     return new NodeSourceFeature(node);
   }
 
+  /**
+   * Decodes {@code elements} and hints the node map about the nodes of every tagged way in them before the worker
+   * processes them, so a map that doesn't fit in the page cache reads them in parallel in the background instead of one
+   * page fault at a time.
+   */
+  private static List<OsmElement> prefetchWayNodes(Iterable<OsmElement> elements, NodeLocationProvider nodeLocations,
+    LongArrayList nodesToPrefetch) {
+    List<OsmElement> decoded = new ArrayList<>();
+    nodesToPrefetch.clear();
+    for (var element : elements) {
+      decoded.add(element);
+      if (element instanceof OsmElement.Way way && !way.tags().isEmpty()) {
+        nodesToPrefetch.addAll(way.nodes());
+      }
+    }
+    if (!nodesToPrefetch.isEmpty()) {
+      nodeLocations.willNeed(nodesToPrefetch);
+    }
+    return decoded;
+  }
+
   WaySourceFeature processWayPass2(OsmElement.Way way, NodeLocationProvider nodeLocations) {
     // ways contain an ordered list of node IDs, so we need to join that with node locations
     // from pass1 to reconstruct the geometry.
@@ -603,6 +631,9 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
     }
 
     Coordinate getCoordinate(long id);
+
+    /** Hints that the locations of {@code nodeIds} will be needed soon. May reorder {@code nodeIds}. */
+    default void willNeed(LongArrayList nodeIds) {}
   }
 
   /**
@@ -932,6 +963,11 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
         throw new IllegalArgumentException("Missing location for node: " + id);
       }
       return new CoordinateXY(GeoUtils.decodeWorldX(encoded), GeoUtils.decodeWorldY(encoded));
+    }
+
+    @Override
+    public void willNeed(LongArrayList nodeIds) {
+      reader().willNeed(nodeIds);
     }
 
     @Override

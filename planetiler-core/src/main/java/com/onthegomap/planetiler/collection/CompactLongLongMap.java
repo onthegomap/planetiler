@@ -18,9 +18,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * IDs, using delta encoding inside each block. This requires ~4-5 bytes per node location on OSM data however large the
  * node ids get.
  * <p>
- * Writers must write keys in ascending order, and the keys each writer writes between two {@link Writer#finishBlock()}
- * calls must not interleave with other writers' keys. {@link #newReader()} keeps the most recently decoded blocks, so
- * most lookups for way nodes come from its cache because nearby ways share nodes from the same blocks.
+ * Each block's keys must be ascending, and must not interleave with any other block's keys. {@link #newReader()} keeps
+ * the most recently decoded blocks, so most lookups for way nodes come from its cache because nearby ways share nodes
+ * from the same blocks.
  * <p>
  * Inspired by the node store in <a href="https://github.com/nyurik/osmflow">osmflow</a>.
  */
@@ -30,15 +30,15 @@ final class CompactLongLongMap implements LongLongMap {
   // Blocks: keys are grouped in aligned blocks of 64 (key >>> BLOCK_BITS), each encoded with CompactBlock (x/y values
   // as deltas from the previous one).
   //
-  // Ranges: each range is a sequence of blocks one writer wrote between two finishBlock() calls (pass 1: one PBF
-  // block), so its keys don't overlap any other range's. After its last block comes a table with one entry per block:
+  // Ranges: each range is a sequence of blocks from one BlockWriter (pass 1: one PBF block), so its keys don't
+  // overlap any other range's. After its last block comes a table with one entry per block:
   // - block number (key / 64) relative to the range's first block (2 bytes, unsigned, which is why a range spans at
   //   most Range.MAX_SPAN block numbers)
   // - how many bytes before the table the block starts (2 bytes, unsigned, which is why a range's blocks take at most
   //   Range.MAX_SPAN bytes)
   //
-  // Pages: each writer appends finished ranges to its own 256 KB pages in a PageStore (in memory or on disk). Writers
-  // share nothing but the page number counter until close() hands their ranges to the map.
+  // Pages: each writer (one per thread) appends finished ranges to its own 256 KB pages in a PageStore (in memory or on
+  // disk). Writers share nothing but the page number counter until they close and hand their ranges to the map.
   //
   // Directory: a global index of the ranges in every writer's pages, created on the first read. It contains for each
   // range, sorted by first key:
@@ -393,57 +393,40 @@ final class CompactLongLongMap implements LongLongMap {
     }
   }
 
-  /** Collects one 64-key block at a time and encodes it into this writer's own page. */
+  // Contains local state for writing from a single thread (the current page and scratch arrays) and what it hands to
+  // the map on close (the finished ranges).
   private final class Writer implements LongLongMap.Writer {
     private final List<Range> writtenRanges = new ArrayList<>();
     private final long[] values = new long[1 << BLOCK_BITS];
     // the page being filled
     private final byte[] page = new byte[PAGE_SIZE];
-    // The table entries so far: each block's number minus the range's first block number, and its position in the page
-    // minus the range's start.
+    // The open range's table entries so far: each block's number minus the range's first block number, and its
+    // position in the page minus the range's start.
     private final char[] blockNumbersInRange = new char[Range.MAX_BLOCKS];
     private final char[] blockPositionsInRange = new char[Range.MAX_BLOCKS];
     private long writtenBlocks = 0;
-    private long lastKey = -1;
-    // the block being collected
-    private long currentBlock = -1;
-    private long presentMask = 0;
-    private int valueCount = 0;
     private int pageNumber = -1;
     private int pagePosition = 0;
-    // The range being written: its blocks are already in the page, finishRange() appends its table.
-    private int rangeBlocks = 0;
-    private long rangeFirstKey;
-    private long rangeLastKey;
-    private long rangeFirstBlock;
-    private int rangeStart;
+    private Block openBlock;
+    private boolean closed = false;
 
     @Override
-    public void put(long key, long value) {
-      if (key <= lastKey) {
-        throw new IllegalArgumentException("Nodes must be sorted ascending by ID, " + key + " came after " + lastKey);
+    public BlockWriter newBlock() {
+      // An open block's range has no table in the page yet, and the next block reuses the table arrays.
+      if (openBlock != null) {
+        openBlock.close();
       }
-      long keyBlock = key >>> BLOCK_BITS;
-      if (keyBlock != currentBlock) {
-        writeBlock();
-        currentBlock = keyBlock;
-      }
-      presentMask |= keyBit(key);
-      values[valueCount++] = value;
-      lastKey = key;
-    }
-
-    @Override
-    public void finishBlock() {
-      writeBlock();
-      finishRange();
-      currentBlock = -1;
-      lastKey = -1;
+      openBlock = new Block();
+      return openBlock;
     }
 
     @Override
     public void close() {
-      finishBlock();
+      if (openBlock != null) {
+        openBlock.close();
+        openBlock = null;
+      }
+      closed = true;
       finishPage();
       if (!writtenRanges.isEmpty()) {
         addRanges();
@@ -466,73 +449,114 @@ final class CompactLongLongMap implements LongLongMap {
       }
     }
 
-    private void writeBlock() {
-      if (valueCount == 0) {
-        return;
-      }
-      if (rangeBlocks > 0 && !rangeHasRoomForBlock()) {
-        finishRange();
-      }
-      if (!pageHasRoomForBlock()) {
-        finishRange();
-        finishPage();
-      }
-      if (rangeBlocks == 0) {
-        startRange();
-      }
-      blockNumbersInRange[rangeBlocks] = (char) (currentBlock - rangeFirstBlock);
-      blockPositionsInRange[rangeBlocks] = (char) (pagePosition - rangeStart);
-      rangeBlocks++;
-      pagePosition = CompactBlock.encode(page, pagePosition, presentMask, values);
-      rangeLastKey = lastKeyIn(currentBlock, presentMask);
-      presentMask = 0;
-      valueCount = 0;
-    }
-
-    /** Returns whether the range's 16-bit table entries can still point to the current block. */
-    private boolean rangeHasRoomForBlock() {
-      return rangeBlocks < Range.MAX_BLOCKS &&
-        currentBlock - rangeFirstBlock <= Range.MAX_SPAN &&
-        pagePosition - rangeStart + CompactBlock.MAX_BYTES <= Range.MAX_SPAN;
-    }
-
-    /** Returns whether the page has room for the current block, the range's table with it, and the decoding padding. */
-    private boolean pageHasRoomForBlock() {
-      int tableBytes = Range.TABLE_ENTRY_BYTES * (rangeBlocks + 1);
-      return pagePosition + CompactBlock.MAX_BYTES + tableBytes + CompactBlock.PADDING <= PAGE_SIZE;
-    }
-
-    private void startRange() {
-      if (pageNumber < 0) {
-        // The range's reference holds its page number, so reserve one before the page is stored.
-        pageNumber = nextPageNumber.getAndIncrement();
-      }
-      rangeFirstBlock = currentBlock;
-      rangeFirstKey = firstKeyIn(currentBlock, presentMask);
-      rangeStart = pagePosition;
-    }
-
-    private void finishRange() {
-      if (rangeBlocks == 0) {
-        return;
-      }
-      int tablePosition = pagePosition;
-      int rangeLength = tablePosition - rangeStart;
-      for (int i = 0; i < rangeBlocks; i++) {
-        Range.writeTableEntry(page, pagePosition, blockNumbersInRange[i], rangeLength - blockPositionsInRange[i]);
-        pagePosition += Range.TABLE_ENTRY_BYTES;
-      }
-      writtenRanges.add(new Range(rangeFirstKey, rangeLastKey, pageNumber, tablePosition, rangeBlocks));
-      writtenBlocks += rangeBlocks;
-      rangeBlocks = 0;
-    }
-
     private void finishPage() {
       if (pageNumber >= 0) {
         checkNotSealed();
         pageStore.put(pageNumber, page, pagePosition + CompactBlock.PADDING);
         pageNumber = -1;
         pagePosition = 0;
+      }
+    }
+
+    // Handles a single PBF node block (with ascending, uninterrupted node IDs)
+    private final class Block implements BlockWriter {
+      private long lastKey = -1;
+      // the 64-key block being collected
+      private long currentBlock = -1;
+      private long presentMask = 0;
+      private int valueCount = 0;
+      // The open range: its blocks are already in the page, finishRange() appends its table.
+      private int rangeBlocks = 0;
+      private long rangeFirstKey;
+      private long rangeLastKey;
+      private long rangeFirstBlock;
+      private int rangeStart;
+
+      @Override
+      public void put(long key, long value) {
+        if (closed) {
+          throw new IllegalStateException("Cannot write to a block after its writer was closed");
+        }
+        if (key <= lastKey) {
+          throw new IllegalArgumentException("Nodes must be sorted ascending by ID, " + key + " came after " + lastKey);
+        }
+        long keyBlock = key >>> BLOCK_BITS;
+        if (keyBlock != currentBlock) {
+          writeBlock();
+          currentBlock = keyBlock;
+        }
+        presentMask |= keyBit(key);
+        values[valueCount++] = value;
+        lastKey = key;
+      }
+
+      @Override
+      public void close() {
+        writeBlock();
+        finishRange();
+      }
+
+      private void writeBlock() {
+        if (valueCount == 0) {
+          return;
+        }
+        if (rangeBlocks > 0 && !rangeHasRoomForBlock()) {
+          finishRange();
+        }
+        if (!pageHasRoomForBlock()) {
+          finishRange();
+          finishPage();
+        }
+        if (rangeBlocks == 0) {
+          startRange();
+        }
+        blockNumbersInRange[rangeBlocks] = (char) (currentBlock - rangeFirstBlock);
+        blockPositionsInRange[rangeBlocks] = (char) (pagePosition - rangeStart);
+        rangeBlocks++;
+        pagePosition = CompactBlock.encode(page, pagePosition, presentMask, values);
+        rangeLastKey = lastKeyIn(currentBlock, presentMask);
+        presentMask = 0;
+        valueCount = 0;
+      }
+
+      /** Returns whether the range's 16-bit table entries can still point to the current block. */
+      private boolean rangeHasRoomForBlock() {
+        return rangeBlocks < Range.MAX_BLOCKS &&
+          currentBlock - rangeFirstBlock <= Range.MAX_SPAN &&
+          pagePosition - rangeStart + CompactBlock.MAX_BYTES <= Range.MAX_SPAN;
+      }
+
+      /**
+       * Returns whether the page has room for the current block, the range's table with it, and the decoding padding.
+       */
+      private boolean pageHasRoomForBlock() {
+        int tableBytes = Range.TABLE_ENTRY_BYTES * (rangeBlocks + 1);
+        return pagePosition + CompactBlock.MAX_BYTES + tableBytes + CompactBlock.PADDING <= PAGE_SIZE;
+      }
+
+      private void startRange() {
+        if (pageNumber < 0) {
+          // The range's reference holds its page number, so reserve one before the page is stored.
+          pageNumber = nextPageNumber.getAndIncrement();
+        }
+        rangeFirstBlock = currentBlock;
+        rangeFirstKey = firstKeyIn(currentBlock, presentMask);
+        rangeStart = pagePosition;
+      }
+
+      private void finishRange() {
+        if (rangeBlocks == 0) {
+          return;
+        }
+        int tablePosition = pagePosition;
+        int rangeLength = tablePosition - rangeStart;
+        for (int i = 0; i < rangeBlocks; i++) {
+          Range.writeTableEntry(page, pagePosition, blockNumbersInRange[i], rangeLength - blockPositionsInRange[i]);
+          pagePosition += Range.TABLE_ENTRY_BYTES;
+        }
+        writtenRanges.add(new Range(rangeFirstKey, rangeLastKey, pageNumber, tablePosition, rangeBlocks));
+        writtenBlocks += rangeBlocks;
+        rangeBlocks = 0;
       }
     }
   }

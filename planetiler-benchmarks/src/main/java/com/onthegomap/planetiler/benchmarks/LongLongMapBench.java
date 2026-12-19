@@ -41,10 +41,10 @@ public class LongLongMapBench {
       .addProcessStats();
     AtomicReference<String> writeRate = new AtomicReference<>();
     new Worker("writer", Stats.inMemory(), 1, () -> {
-      try (var writer = map.newWriter()) {
+      try (var writer = map.newWriter(); var block = writer.newBlock()) {
         long start = System.nanoTime();
         for (long i = 0; i < entries; i++) {
-          writer.put(i + 1L, i + 2L);
+          block.put(i + 1L, i + 2L);
           counter.count = i;
         }
         long end = System.nanoTime();

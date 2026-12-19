@@ -1,5 +1,6 @@
 package com.onthegomap.planetiler.collection;
 
+import com.carrotsearch.hppc.LongArrayList;
 import com.onthegomap.planetiler.util.DiskBacked;
 import com.onthegomap.planetiler.util.MemoryEstimator;
 import java.io.Closeable;
@@ -9,8 +10,10 @@ import org.slf4j.LoggerFactory;
 /**
  * A map that stores a single {@code long} value for each OSM node.
  * <p>
- * Many threads write at once, each through its own {@link #newWriter()}, then once every writer is closed many threads
- * read at once, each through its own {@link #newReader()}.
+ * Many threads write at once, each through its own {@link #newWriter()}, one {@link Writer#newBlock() block} of keys at
+ * a time, then once every writer is closed many threads read at once, each through its own {@link #newReader()}. Each
+ * block's keys are ascending and must not interleave with any other block's keys, so with sorted input such as OSM
+ * {@code .pbf} files use one block per block of input.
  * <p>
  * See {@link Type} for the available map implementations and {@link Storage} for the available storage implementations.
  */
@@ -78,7 +81,7 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
     return new LongLongMap() {
       @Override
       public Writer newWriter() {
-        return (key, value) -> {
+        return () -> (key, value) -> {
         };
       }
 
@@ -97,7 +100,10 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
     };
   }
 
-  /** Returns a {@link Writer} that a single thread can use to do writes into this map. */
+  /**
+   * Returns a {@link Writer} that a single thread can use to write blocks of keys. Writers may hold buffers, so create
+   * one per thread, not one per block.
+   */
   Writer newWriter();
 
   /**
@@ -128,6 +134,14 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
     return 0;
   }
 
+  /**
+   * Returns {@code true} if {@link Reader#willNeed} hints make this map read keys in the background, so callers can
+   * skip collecting keys for maps that ignore them.
+   */
+  default boolean prefetches() {
+    return false;
+  }
+
   default long[] multiGet(long[] key) {
     long[] result = new long[key.length];
     for (int i = 0; i < key.length; i++) {
@@ -147,8 +161,7 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
      * <p>
      * The best choice for any input size up to the planet, unless the machine has enough RAM for {@link #ARRAY}.
      * <p>
-     * NOTE: Requires input sorted by key, so that each writer's keys between {@link Writer#finishBlock()} calls don't
-     * interleave with other writers' keys.
+     * NOTE: Requires input sorted by key, so that each writer's keys don't interleave with other writers' keys.
      */
     COMPACT("compact"),
 
@@ -192,23 +205,41 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
     }
   }
 
-  /** A handle for a single thread to use to insert into this map. */
+  /**
+   * A handle for a single thread to insert into this map, one {@link BlockWriter} at a time.
+   * <p>
+   * A writer holds what its thread reuses across blocks (e.g. buffers), so create one per thread, not one per block.
+   */
+  @FunctionalInterface
   interface Writer extends AutoCloseable {
 
     /**
-     * Writes the value for a key. Not thread safe! All calls to this method must come from a single thread, in order by
-     * key. No writes can be performed after the first read.
+     * Starts the next block of keys (e.g. one block of a sorted input file), closing the previous one if it is still
+     * open. Not thread safe!
+     */
+    BlockWriter newBlock();
+
+    /** Finishes this writer's keys, including an open block. Every writer must be closed before the first read. */
+    @Override
+    default void close() {}
+  }
+
+  /**
+   * Ascending keys that don't interleave with any other block's keys, from this writer or another one. The next block
+   * may hold lower keys than this one.
+   */
+  @FunctionalInterface
+  interface BlockWriter extends AutoCloseable {
+
+    /**
+     * Writes the value for a key, higher than the previous key in this block. Not thread safe! No writes can be
+     * performed after the first read.
+     *
+     * @throws IllegalStateException if this block's writer was closed (some maps only)
      */
     void put(long key, long value);
 
-    /**
-     * Marks the end of a group of keys: keys written after this call may be lower than the ones before it, and other
-     * writers may write keys between them.
-     * <p>
-     * The keys each writer writes between two calls must not interleave with keys from other writers.
-     */
-    default void finishBlock() {}
-
+    /** Ends this block. Does nothing if it was already closed, by its writer or by the writer's next block. */
     @Override
     default void close() {}
   }
@@ -219,5 +250,11 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
 
     /** Returns the value for {@code key}, or {@link #MISSING_VALUE} if there is none. Not thread safe! */
     long get(long key);
+
+    /**
+     * Hints that {@link #get} will soon be called for {@code keys}, so a map on disk can start reading them in the
+     * background. Only a hint: it never changes what {@link #get} returns. May reorder {@code keys}. Not thread safe!
+     */
+    default void willNeed(LongArrayList keys) {}
   }
 }

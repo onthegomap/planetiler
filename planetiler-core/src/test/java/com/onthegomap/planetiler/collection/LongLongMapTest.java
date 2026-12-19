@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.carrotsearch.hppc.LongArrayList;
 import com.onthegomap.planetiler.reader.osm.OsmReader;
 import com.onthegomap.planetiler.util.Format;
 import com.onthegomap.planetiler.util.ResourceUsage;
@@ -22,7 +23,8 @@ import org.junit.jupiter.api.io.TempDir;
 public abstract class LongLongMapTest {
 
   protected LongLongMap map;
-  private LongLongMap.Writer writer;
+  private LongLongMap.Writer putWriter;
+  private LongLongMap.BlockWriter putBlock;
   private LongLongMap.Reader reader;
 
   protected abstract LongLongMap create(Path path);
@@ -39,16 +41,18 @@ public abstract class LongLongMapTest {
   }
 
   protected void put(long key, long value) {
-    if (writer == null) {
-      writer = map.newWriter();
+    if (putWriter == null) {
+      putWriter = map.newWriter();
+      putBlock = putWriter.newBlock();
     }
-    writer.put(key, value);
+    putBlock.put(key, value);
   }
 
   private void closeWriter() {
-    if (writer != null) {
-      writer.close();
-      writer = null;
+    if (putWriter != null) {
+      // without closing the block first, like pass 1 when a worker's nodes end in the middle of a PBF block
+      putWriter.close();
+      putWriter = null;
     }
   }
 
@@ -164,39 +168,117 @@ public abstract class LongLongMapTest {
   void testWaitForBothWritersToClose() {
     var writer1 = map.newWriter();
     var writer2 = map.newWriter();
-    writer1.put(0, 1);
+    writer1.newBlock().put(0, 1);
     writer1.close();
-    writer2.put(1, 2);
+    writer2.newBlock().put(1, 2);
     writer2.close();
     assertEquals(1, get(0));
     assertEquals(2, get(1));
   }
 
-  /**
-   * Tests for the array maps, whose writers may block until other writers finish (the mmap map's sliding window), so
-   * these need writers on separate threads.
-   */
-  public abstract static class InterleavingWritersTest extends LongLongMapTest {
+  @Test
+  void testNextBlockMayHaveLowerKeys() {
+    try (var writer = map.newWriter()) {
+      for (long key : new long[]{100, 50, 1_000_000, 10}) {
+        try (var block = writer.newBlock()) {
+          block.put(key, valueFor(key));
+          block.put(key + 1, valueFor(key + 1));
+        }
+      }
+    }
+    for (long key : new long[]{10, 11, 50, 51, 100, 101, 1_000_000, 1_000_001}) {
+      assertEquals(valueFor(key), get(key), "key " + key);
+    }
+    assertEquals(Long.MIN_VALUE, get(12));
+  }
+
+  @Test
+  void testWillNeedDoesNotChangeValues() {
+    try (var writer = map.newWriter()) {
+      for (long blockStart = 0; blockStart < 500_000; blockStart += 100_000) {
+        try (var block = writer.newBlock()) {
+          for (long key = blockStart; key < blockStart + 1_000; key += 3) {
+            block.put(key, valueFor(key));
+          }
+        }
+      }
+    }
+    var mapReader = map.newReader();
+    var keys = new LongArrayList();
+    // 1 << 28 is past the end of the array mmap file, which grows in 1 GB steps
+    for (long key : new long[]{400_999, 3, 3, 100_000, 5_000_000, 0, 200_502, 1, 1L << 28}) {
+      keys.add(key);
+    }
+    mapReader.willNeed(keys);
+    mapReader.willNeed(keys);
+    for (long key : new long[]{0, 3, 100_000, 400_999}) {
+      assertEquals(valueFor(key), mapReader.get(key), "key " + key);
+    }
+    for (long key : new long[]{1, 200_502, 5_000_000, 1L << 28}) {
+      assertEquals(Long.MIN_VALUE, mapReader.get(key), "key " + key);
+    }
+  }
+
+  @Test
+  void testWritersTakeTurnsWritingBlocks() {
+    // A writer's next block may start right after another writer's block, inside the range it just wrote.
+    try (var writer1 = map.newWriter(); var writer2 = map.newWriter()) {
+      for (long blockStart = 0; blockStart < 100; blockStart += 10) {
+        try (var block = (blockStart % 20 == 0 ? writer1 : writer2).newBlock()) {
+          for (long key = blockStart; key < blockStart + 10; key++) {
+            block.put(key, valueFor(key));
+          }
+        }
+      }
+    }
+    for (long key = 0; key < 100; key++) {
+      assertEquals(valueFor(key), get(key), "key " + key);
+    }
+  }
+
+  @Test
+  void testNewBlockClosesOpenBlock() {
+    try (var writer = map.newWriter()) {
+      var first = writer.newBlock();
+      first.put(1, valueFor(1));
+      first.put(2, valueFor(2));
+      var second = writer.newBlock();
+      second.put(100, valueFor(100));
+      second.close();
+      first.close();
+    }
+    for (long key : new long[]{1, 2, 100}) {
+      assertEquals(valueFor(key), get(key), "key " + key);
+    }
+    assertEquals(Long.MIN_VALUE, get(3));
+  }
+
+  /** Tests for the array maps with writers on parallel threads. */
+  public abstract static class ParallelWritersTest extends LongLongMapTest {
 
     @Test
     @Timeout(10)
-    void testInterleavedWritesFromParallelThreads() throws InterruptedException {
-      int limit = 1000;
+    void testAlternatingBlocksFromParallelThreads() throws InterruptedException {
+      int blocks = 100;
+      int keysPerBlock = 10;
       runInParallel(
-        w -> {
-          for (int i = 1; i < limit; i++) {
-            w.put(i * 2, i * 2);
+        () -> writeEveryOtherBlock(0, blocks, keysPerBlock),
+        () -> writeEveryOtherBlock(1, blocks, keysPerBlock));
+      for (long key = 0; key < blocks * keysPerBlock; key++) {
+        assertEquals(valueFor(key), get(key), "key " + key);
+      }
+      assertEquals(Long.MIN_VALUE, get(blocks * keysPerBlock));
+    }
+
+    private void writeEveryOtherBlock(int firstBlock, int blocks, int keysPerBlock) {
+      try (var writer = map.newWriter()) {
+        for (int block = firstBlock; block < blocks; block += 2) {
+          try (var nodeBlock = writer.newBlock()) {
+            for (long key = (long) block * keysPerBlock; key < (block + 1L) * keysPerBlock; key++) {
+              nodeBlock.put(key, valueFor(key));
+            }
           }
-        },
-        w -> {
-          for (int i = 1; i < limit; i++) {
-            w.put(i * 10 + 1, i * 3);
-          }
-        });
-      assertEquals(Long.MIN_VALUE, get(0));
-      for (int i = 1; i < limit; i++) {
-        assertEquals(i * 2, get(i * 2), "item:" + i * 2);
-        assertEquals(i * 3, get(i * 10 + 1), "item:" + (i * 10 + 1));
+        }
       }
     }
 
@@ -205,16 +287,8 @@ public abstract class LongLongMapTest {
     void testAdjacentBlocksFromParallelThreads() throws InterruptedException {
       int limit = 1000;
       runInParallel(
-        w -> {
-          for (int i = 1; i < limit; i++) {
-            w.put(i, i);
-          }
-        },
-        w -> {
-          for (int i = 1; i < limit * 2; i++) {
-            w.put(i + limit, i * 2L);
-          }
-        });
+        () -> writeKeys(1, limit, 0, 1),
+        () -> writeKeys(1, limit * 2, limit, 2));
       assertEquals(Long.MIN_VALUE, get(0));
       for (int i = 1; i < limit; i++) {
         assertEquals(i, get(i), "item:" + i);
@@ -222,20 +296,23 @@ public abstract class LongLongMapTest {
       }
     }
 
-    @FunctionalInterface
-    private interface WriterTask {
-      void write(LongLongMap.Writer writer);
+    private void writeKeys(int first, int limit, int keyOffset, long valueFactor) {
+      try (var w = map.newWriter(); var block = w.newBlock()) {
+        for (int i = first; i < limit; i++) {
+          block.put(i + keyOffset, i * valueFactor);
+        }
+      }
     }
 
-    private void runInParallel(WriterTask... tasks) throws InterruptedException {
+    protected void runInParallel(Runnable... tasks) throws InterruptedException {
       var ready = new CyclicBarrier(tasks.length);
       List<Thread> threads = new ArrayList<>();
       AtomicReference<Throwable> failure = new AtomicReference<>();
       for (var task : tasks) {
         threads.add(Thread.ofPlatform().start(() -> {
-          try (var w = map.newWriter()) {
+          try {
             ready.await();
-            task.write(w);
+            task.run();
           } catch (Exception | AssertionError e) {
             failure.compareAndSet(null, e);
           }
@@ -250,19 +327,49 @@ public abstract class LongLongMapTest {
     }
   }
 
-  public static class ArrayMmapLargeTest extends InterleavingWritersTest {
+  /** Tests for the in-memory array maps, which also accept keys from several writers interleaved in any order. */
+  public abstract static class InterleavingWritersTest extends ParallelWritersTest {
 
-    @Override
-    protected LongLongMap create(Path path) {
-      return new ArrayLongLongMapMmap(path.resolve("node.db"), 20, 2, true);
+    @Test
+    @Timeout(10)
+    void testInterleavedWritesFromParallelThreads() throws InterruptedException {
+      int limit = 1000;
+      runInParallel(
+        () -> {
+          try (var w = map.newWriter(); var block = w.newBlock()) {
+            for (int i = 1; i < limit; i++) {
+              block.put(i * 2, i * 2);
+            }
+          }
+        },
+        () -> {
+          try (var w = map.newWriter(); var block = w.newBlock()) {
+            for (int i = 1; i < limit; i++) {
+              block.put(i * 10 + 1, i * 3);
+            }
+          }
+        });
+      assertEquals(Long.MIN_VALUE, get(0));
+      for (int i = 1; i < limit; i++) {
+        assertEquals(i * 2, get(i * 2), "item:" + i * 2);
+        assertEquals(i * 3, get(i * 10 + 1), "item:" + (i * 10 + 1));
+      }
     }
   }
 
-  public static class ArrayMmapSmallTest extends InterleavingWritersTest {
+  public static class ArrayMmapLargeTest extends ParallelWritersTest {
 
     @Override
     protected LongLongMap create(Path path) {
-      return new ArrayLongLongMapMmap(path.resolve("node.db"), 4, 2, true);
+      return new ArrayLongLongMapMmap(path.resolve("node.db"), 1 << 17, true);
+    }
+  }
+
+  public static class ArrayMmapSmallTest extends ParallelWritersTest {
+
+    @Override
+    protected LongLongMap create(Path path) {
+      return new ArrayLongLongMapMmap(path.resolve("node.db"), 2, true);
     }
   }
 
@@ -320,9 +427,9 @@ public abstract class LongLongMapTest {
             case ARRAY -> assertTrue(usage > 60_000_000_000L && usage < 120_000_000_000L, sizeDescription);
           }
           try (LongLongMap map = LongLongMap.from(type, storage, params)) {
-            try (var writer = map.newWriter()) {
-              writer.put(2, 3);
-              writer.put(4, 5);
+            try (var writer = map.newWriter(); var block = writer.newBlock()) {
+              block.put(2, 3);
+              block.put(4, 5);
             }
             if (type != LongLongMap.Type.NOOP) {
               assertEquals(3, map.get(2), variant);
