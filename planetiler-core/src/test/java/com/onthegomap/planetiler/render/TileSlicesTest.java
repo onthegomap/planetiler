@@ -55,7 +55,7 @@ class TileSlicesTest {
 
   @Test
   void usesAnArrayOnlyForNarrowRanges() {
-    assertInstanceOf(TileSlices.ArraySlices.class, TileSlices.forRange(10, 265));
-    assertInstanceOf(TileSlices.MapSlices.class, TileSlices.forRange(10, 266));
+    assertInstanceOf(TileSlicesArray.class, TileSlices.forRange(10, 265));
+    assertInstanceOf(TileSlicesMap.class, TileSlices.forRange(10, 266));
   }
 }
