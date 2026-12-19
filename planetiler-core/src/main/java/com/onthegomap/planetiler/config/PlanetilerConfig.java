@@ -12,7 +12,9 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
@@ -33,6 +35,7 @@ public record PlanetilerConfig(
   int minzoom,
   int maxzoom,
   int maxzoomForRendering,
+  Set<Integer> skipZooms,
   boolean force,
   boolean append,
   boolean compressTempStorage,
@@ -98,6 +101,14 @@ public record PlanetilerConfig(
     }
     if (maxzoom > MAX_MAXZOOM) {
       throw new IllegalArgumentException("Max zoom must be <= " + MAX_MAXZOOM + ", was " + maxzoom);
+    }
+    skipZooms = skipZooms == null ? Set.of() : Set.copyOf(skipZooms);
+    for (int zoom : skipZooms) {
+      if (zoom <= minzoom || zoom >= maxzoom) {
+        throw new IllegalArgumentException(
+          "--skip-zooms must be strictly between minzoom (" + minzoom + ") and maxzoom (" + maxzoom +
+            "), was " + zoom + "; change --minzoom or --maxzoom instead");
+      }
     }
     if (httpRetries < 0) {
       throw new IllegalArgumentException("HTTP Retries must be >= 0, was " + httpRetries);
@@ -181,6 +192,13 @@ public record PlanetilerConfig(
 
     int minzoom = output.getInteger("minzoom", "lowest zoom level", MIN_MINZOOM);
     int maxzoom = output.getInteger("maxzoom", "highest zoom level, up to " + MAX_MAXZOOM, DEFAULT_MAXZOOM);
+    Set<Integer> skipZooms = parseSkipZooms(outputAdvanced.getList(
+      "skip_zooms",
+      "comma-separated interior zoom levels (strictly between minzoom and maxzoom) to skip. " +
+        "Skipped zooms are never rendered, post-processed, encoded, or written. " +
+        "NOTE: Clients such as MapLibre still request an interior zoom when source maxzoom is higher: " +
+        "a missing tile is a sparse pyramid, and a 404 overzooms the parent tile rather than a child.",
+      List.of()));
     int renderMaxzoom = outputAdvanced.getInteger(
       "render_maxzoom",
       "maximum rendering zoom level up to " + MAX_MAXZOOM,
@@ -208,6 +226,7 @@ public record PlanetilerConfig(
       .minzoom(minzoom)
       .maxzoom(maxzoom)
       .maxzoomForRendering(renderMaxzoom)
+      .skipZooms(skipZooms)
       .force(output.getBoolean("force|-f", "overwrite the output and skip resource checks", false))
       .append(outputAdvanced.getBoolean(
         "append",
@@ -374,6 +393,30 @@ public record PlanetilerConfig(
         false))
       .parallelTempIO(parallelTempIO)
       .build();
+  }
+
+  private static Set<Integer> parseSkipZooms(List<String> tokens) {
+    if (tokens.isEmpty()) {
+      return Set.of();
+    }
+    Set<Integer> result = new HashSet<>();
+    for (String token : tokens) {
+      String trimmed = token.trim();
+      if (trimmed.isEmpty()) {
+        continue;
+      }
+      try {
+        result.add(Integer.parseInt(trimmed));
+      } catch (NumberFormatException e) {
+        throw new IllegalArgumentException(
+          "--skip-zooms: expected comma-separated whole numbers, got \"" + trimmed + "\"", e);
+      }
+    }
+    return Set.copyOf(result);
+  }
+
+  public boolean skipZoom(int zoom) {
+    return !skipZooms.isEmpty() && skipZooms.contains(zoom);
   }
 
   public double minFeatureSize(int zoom) {
