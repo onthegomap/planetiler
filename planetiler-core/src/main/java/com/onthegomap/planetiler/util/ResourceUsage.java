@@ -85,6 +85,14 @@ public class ResourceUsage {
     return add(HEAP, amount, description);
   }
 
+  /**
+   * Requests {@code amount} bytes of memory outside the JVM heap that {@code -XX:MaxDirectMemorySize} doesn't limit
+   * (memory segments from an {@link java.lang.foreign.Arena} or {@link AnonymousMemory}).
+   */
+  public ResourceUsage addOffHeapMemory(long amount, String description) {
+    return add(OFF_HEAP_MEMORY, amount, description);
+  }
+
   /** Requests {@code amount} bytes of direct memory that will exist outside the JVM heap. */
   public ResourceUsage addDirectMemory(long amount, String description) {
     return add(DIRECT_MEMORY, amount, description)

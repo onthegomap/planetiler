@@ -1,6 +1,7 @@
 package com.onthegomap.planetiler.collection;
 
 import com.carrotsearch.hppc.LongArrayList;
+import com.onthegomap.planetiler.util.AnonymousMemory;
 import com.onthegomap.planetiler.util.DiskBacked;
 import com.onthegomap.planetiler.util.MemoryEstimator;
 import java.io.Closeable;
@@ -55,10 +56,28 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
       case COMPACT -> new CompactLongLongMap(PageStore.create(storage, params));
       case ARRAY -> switch (storage) {
         case MMAP -> new ArrayLongLongMapMmap(params.path(), params.madvise());
-        case RAM -> new ArrayLongLongMapRam(false);
-        case DIRECT -> new ArrayLongLongMapRam(true);
+        case RAM -> new ArrayLongLongMapRam();
+        case DIRECT -> arrayOffHeapOrRamIfUnsupported();
       };
     };
+  }
+
+  private static LongLongMap arrayOffHeapOrRamIfUnsupported() {
+    var logger = LoggerFactory.getLogger(LongLongMap.class);
+    if (AnonymousMemory.isAvailable()) {
+      try {
+        return new ArrayLongLongMapOffHeap();
+      } catch (IllegalStateException e) {
+        // ie. strict overcommit (vm.overcommit_memory=2), which ignores MAP_NORESERVE.
+        logger.warn("Failed to reserve memory for --nodemap-storage=direct ({}); storing the array node map on the " +
+          "JVM heap instead (--nodemap-storage=ram)", e.getMessage());
+        return new ArrayLongLongMapRam();
+      }
+    }
+    logger.warn(
+      "--nodemap-storage=direct for the array node map needs Linux and native access; storing it on the JVM heap " +
+        "instead (--nodemap-storage=ram)");
+    return new ArrayLongLongMapRam();
   }
 
   /** Returns a new long map using {@link Type#COMPACT} and {@link Storage#RAM}. */
@@ -169,8 +188,10 @@ public interface LongLongMap extends Closeable, MemoryEstimator.HasEstimate, Dis
      * Stores values in indexed by key, without compressing unused ranges from the key space so that writes can be done
      * from multiple threads in parallel.
      * <p>
-     * Uses exactly {@code maxNodeId * 8} bytes. Fastest when that fits in RAM ({@link Storage#RAM} or
-     * {@link Storage#DIRECT} on machines with plenty of memory).
+     * Uses {@code maxNodeId * 8} bytes. Fastest when that fits in RAM: {@link Storage#RAM} keeps it on the JVM heap,
+     * {@link Storage#DIRECT} on Linux in memory mapped straight from the kernel outside the heap (with transparent huge
+     * pages), which needs no {@code -XX:MaxDirectMemorySize} but does need that much RAM beyond {@code -Xmx}. On other
+     * systems, or if the kernel refuses to reserve it, {@link Storage#DIRECT} falls back to {@link Storage#RAM}.
      */
     ARRAY("array");
 

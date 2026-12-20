@@ -1,103 +1,103 @@
 package com.onthegomap.planetiler.collection;
 
 import com.onthegomap.planetiler.util.MemoryEstimator;
-import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.List;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * A map from sequential {@code long} keys to {@code long} values backed by {@link ByteBuffer ByteBuffers} segments
- * in-memory where key defines the segment and offset into that segment.
+ * An {@link LongLongMap.Type#ARRAY} map on the JVM heap, with a slot for every key up to the largest one written.
+ * <p>
+ * Writers may write any keys, in any order, from many threads at once.
  */
 class ArrayLongLongMapRam implements LongLongMap {
+  // Key k lives in segments[k >>> segmentBits][k & segmentMask], and 0 in a slot means the key is missing.
+  // Segments get created the first time a writer reaches them, so memory grows with the range of keys written.
+
+  // Allow up to 68B vs. 13.5B in December 2026
+  static final long DEFAULT_MAX_KEY = 1L << 36;
+  // 1MB per segment
+  private static final int DEFAULT_SEGMENT_BITS = 17;
+  private static final VarHandle SEGMENT = MethodHandles.arrayElementVarHandle(long[][].class);
 
   private final int segmentBits;
   private final long segmentMask;
-  private final int segmentSize;
-  private final List<ByteBuffer> segments = new ArrayList<>();
-  private final AtomicInteger numSegments = new AtomicInteger(0);
-  private final boolean direct;
+  private final long maxKey;
+  private final long[][] segments;
+  private final AtomicInteger segmentCount = new AtomicInteger();
 
-  ArrayLongLongMapRam(boolean direct) {
-    this(direct, 20); // 1MB
+  ArrayLongLongMapRam() {
+    this(DEFAULT_SEGMENT_BITS, DEFAULT_MAX_KEY);
   }
 
-  ArrayLongLongMapRam(boolean direct, int segmentBits) {
-    this.direct = direct;
+  ArrayLongLongMapRam(int segmentBits, long maxKey) {
     this.segmentBits = segmentBits;
-    segmentMask = (1L << segmentBits) - 1;
-    segmentSize = 1 << segmentBits;
-  }
-
-  private synchronized ByteBuffer getOrCreateSegment(int index) {
-    while (segments.size() <= index) {
-      segments.add(null);
-    }
-    if (segments.get(index) == null) {
-      numSegments.incrementAndGet();
-      segments.set(index, direct ? ByteBuffer.allocateDirect(segmentSize) : ByteBuffer.allocate(segmentSize));
-    }
-    return segments.get(index);
+    this.segmentMask = (1L << segmentBits) - 1;
+    this.maxKey = maxKey;
+    this.segments = new long[Math.toIntExact((maxKey + segmentMask) >>> segmentBits)][];
   }
 
   @Override
   public Writer newWriter() {
-    return () -> new BlockWriter() {
-
-      long lastSegment = -1;
-      long segmentOffset = -1;
-      ByteBuffer buffer = null;
+    return new Writer() {
+      private long[] segment = null;
+      private long segmentIndex = -1;
 
       @Override
-      public void put(long key, long value) {
-        long offset = key << 3;
-        long segment = offset >>> segmentBits;
-        if (segment < lastSegment) {
-          throw new IllegalStateException("Writer encountered of order IDs at " + key);
-        } else if (segment > lastSegment) {
-          if (segment >= Integer.MAX_VALUE) {
-            throw new IllegalArgumentException("Segment " + segment + " >= Integer.MAX_VALUE");
-          }
+      public BlockWriter newBlock() {
+        return this::put;
+      }
 
-          lastSegment = segment;
-          segmentOffset = segment << segmentBits;
-          buffer = getOrCreateSegment((int) segment);
+      private void put(long key, long value) {
+        if (key < 0 || key >= maxKey) {
+          throw new IllegalArgumentException(
+            "Key " + key + " is outside the array node map's range [0, " + maxKey + ")");
         }
-
-        buffer.putLong((int) (offset - segmentOffset), value);
+        long index = key >>> segmentBits;
+        if (index != segmentIndex) {
+          segment = getOrCreateSegment((int) index);
+          segmentIndex = index;
+        }
+        segment[(int) (key & segmentMask)] = value;
       }
     };
   }
 
-  @Override
-  public long get(long key) {
-    long byteOffset = key << 3;
-    int idx = (int) (byteOffset >>> segmentBits);
-    if (idx >= segments.size()) {
-      return LongLongMap.MISSING_VALUE;
+  private long[] getOrCreateSegment(int index) {
+    long[] existing = (long[]) SEGMENT.getAcquire(segments, index);
+    if (existing != null) {
+      return existing;
     }
-    int offset = (int) (byteOffset & segmentMask);
-    ByteBuffer byteBuffer = segments.get(idx);
-    if (byteBuffer == null) {
-      return LongLongMap.MISSING_VALUE;
+    // handle multiple threads potentially adding the same segment at the same time without lock contention
+    // worst case multiple threads allocate the 1MB and all but one get thrown away
+    long[] created = new long[1 << segmentBits];
+    long[] winner = (long[]) SEGMENT.compareAndExchange(segments, index, (long[]) null, created);
+    if (winner == null) {
+      segmentCount.incrementAndGet();
+      return created;
     }
-    long result = byteBuffer.getLong(offset);
-    return result == 0 ? LongLongMap.MISSING_VALUE : result;
+    return winner;
   }
 
   @Override
-  public long diskUsageBytes() {
-    return 0;
+  public long get(long key) {
+    if (key < 0 || key >= maxKey) {
+      return MISSING_VALUE;
+    }
+    // A plain read is enough: reads only start after every writer has finished.
+    long[] segment = segments[(int) (key >>> segmentBits)];
+    long result = segment == null ? 0 : segment[(int) (key & segmentMask)];
+    return result == 0 ? MISSING_VALUE : result;
   }
 
   @Override
   public long estimateMemoryUsageBytes() {
-    return MemoryEstimator.estimateObjectArraySize(segments.size()) +
-      MemoryEstimator.estimateByteArraySize(segmentSize) * numSegments.get();
+    return MemoryEstimator.estimateObjectArraySize(segments.length) +
+      segmentCount.get() * MemoryEstimator.estimateLongArraySize(1 << segmentBits);
   }
 
   @Override
-  public void close() throws IOException {}
+  public void close() {
+    // the garbage collector frees the segments
+  }
 }
