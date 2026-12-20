@@ -12,8 +12,8 @@ import java.util.concurrent.atomic.LongAccumulator;
  * only on platforms that support it (linux).
  */
 class ArrayLongLongMapOffHeap implements LongLongMap {
-  private final long maxKey = ArrayLongLongMapRam.DEFAULT_MAX_KEY;
-  private final MemorySegment memory = AnonymousMemory.reserve(maxKey * Long.BYTES);
+  private static final long MAX_KEY = ArrayLongLongMapRam.DEFAULT_MAX_KEY;
+  private final MemorySegment memory = AnonymousMemory.reserve(MAX_KEY * Long.BYTES);
   private final LongAccumulator highestKey = new LongAccumulator(Math::max, -1);
   private final AtomicBoolean closed = new AtomicBoolean();
 
@@ -28,9 +28,9 @@ class ArrayLongLongMapOffHeap implements LongLongMap {
       }
 
       private void put(long key, long value) {
-        if (key < 0 || key >= maxKey) {
+        if (key < 0 || key >= MAX_KEY) {
           throw new IllegalArgumentException(
-            "Key " + key + " is outside the array node map's range [0, " + maxKey + ")");
+            "Key " + key + " is outside the array node map's range [0, " + MAX_KEY + ")");
         }
         memory.set(JAVA_LONG, key * Long.BYTES, value);
         if (key > highestKeyWritten) {
@@ -51,7 +51,7 @@ class ArrayLongLongMapOffHeap implements LongLongMap {
 
   @Override
   public long get(long key) {
-    if (key < 0 || key >= maxKey) {
+    if (key < 0 || key >= MAX_KEY) {
       return MISSING_VALUE;
     }
     long result = memory.get(JAVA_LONG, key * Long.BYTES);

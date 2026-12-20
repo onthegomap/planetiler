@@ -387,7 +387,8 @@ public abstract class LongLongMapTest {
     void rejectsKeysOutsideTheRange() {
       var w = map.newWriter();
       var block = w.newBlock();
-      assertThrows(IllegalArgumentException.class, () -> block.put(maxKey(), 1));
+      long tooLarge = maxKey();
+      assertThrows(IllegalArgumentException.class, () -> block.put(tooLarge, 1));
       assertThrows(IllegalArgumentException.class, () -> block.put(-1, 1));
       w.close();
       assertEquals(Long.MIN_VALUE, get(maxKey()));

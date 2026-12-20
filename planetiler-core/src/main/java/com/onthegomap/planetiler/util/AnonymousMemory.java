@@ -75,7 +75,7 @@ public final class AnonymousMemory {
     }
 
     void release(MemorySegment region) throws Throwable {
-      if ((int) munmap.invokeExact(region, region.byteSize()) != 0) {
+      if ((int) munmap.invokeExact(region, region.byteSize()) != 0 && LOGGER.isWarnEnabled()) {
         LOGGER.warn("Failed to release {} of memory", Format.defaultInstance().storage(region.byteSize()));
       }
     }
