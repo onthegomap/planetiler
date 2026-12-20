@@ -48,7 +48,8 @@ final class PageStoreInMemory implements PageStore {
   public synchronized void close() {
     pages.clear();
     bytes = 0;
-    if (arena != null) {
+    // prevent from failing if closed multiple times
+    if (arena != null && arena.scope().isAlive()) {
       arena.close();
     }
   }

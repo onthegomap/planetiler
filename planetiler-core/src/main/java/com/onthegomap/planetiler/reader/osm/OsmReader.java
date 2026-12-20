@@ -23,6 +23,7 @@ import com.onthegomap.planetiler.render.FeatureRenderer;
 import com.onthegomap.planetiler.stats.Counter;
 import com.onthegomap.planetiler.stats.ProgressLoggers;
 import com.onthegomap.planetiler.stats.Stats;
+import com.onthegomap.planetiler.util.AnonymousMemory;
 import com.onthegomap.planetiler.util.Format;
 import com.onthegomap.planetiler.util.MemoryEstimator;
 import com.onthegomap.planetiler.util.RepeatedErrorLogger;
@@ -423,11 +424,30 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
       case NOOP -> check;
       // ~4.1 bytes per node on the planet and 4.4 on Massachusetts, plus 1 MB for small extracts, whose sparser node
       // ids compress less (Monaco: 5.7), and a directory of ~30 bytes per few thousand nodes on the heap
-      case COMPACT -> check.addMemory(nodes / 100, "compact node location directory")
-        .add(path, storage, nodes * 9 / 2 + (1 << 20), "compact node location cache");
-      case ARRAY -> check.add(path, storage, 8 * maxNodeId,
-        "array node location cache (switch to compact to reduce size)");
+      case COMPACT -> addNodeLocations(check.addMemory(nodes / 100, "compact node location directory"), path, storage,
+        nodes * 9 / 2 + (1 << 20), "compact node location cache");
+      case ARRAY -> {
+        var arrayStorage = storage == Storage.DIRECT && !AnonymousMemory.isAvailable() ? Storage.RAM : storage;
+        yield addNodeLocations(check, path, arrayStorage, estimateArrayBytes(arrayStorage, nodes, maxNodeId),
+          "array node location cache (switch to compact to reduce size)");
+      }
     };
+  }
+
+  private static long estimateArrayBytes(Storage storage, long nodes, long maxNodeId) {
+    long fullSize = 8 * maxNodeId;
+    if (storage == Storage.MMAP) {
+      return fullSize;
+    }
+    // Sparse extracts touch about 2 KB of pages per node until the pages fill up
+    return Math.min(fullSize, nodes * 2048);
+  }
+
+  private static ResourceUsage addNodeLocations(ResourceUsage check, Path path, Storage storage, long amount,
+    String description) {
+    // The node maps allocate direct storage as memory segments, which -XX:MaxDirectMemorySize doesn't limit.
+    return storage == Storage.DIRECT ? check.addOffHeapMemory(amount, description) :
+      check.add(path, storage, amount, description);
   }
 
   /**

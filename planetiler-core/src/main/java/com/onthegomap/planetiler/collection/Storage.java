@@ -10,7 +10,7 @@ public enum Storage {
   RAM("ram"),
   /** Memory-mapped files stored on disk. */
   MMAP("mmap"),
-  /** Off-heap native byte buffers stored in-memory but outside the JVM heap. */
+  /** Stored in memory outside the JVM heap, where the implementation supports it (see {@link LongLongMap.Type#ARRAY}). */
   DIRECT("direct");
 
   private final String id;

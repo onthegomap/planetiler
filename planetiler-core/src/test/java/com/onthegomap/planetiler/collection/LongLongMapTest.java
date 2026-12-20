@@ -1,8 +1,6 @@
 package com.onthegomap.planetiler.collection;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 import com.carrotsearch.hppc.LongArrayList;
 import com.onthegomap.planetiler.reader.osm.OsmReader;
@@ -18,6 +16,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 public abstract class LongLongMapTest {
@@ -37,7 +37,9 @@ public abstract class LongLongMapTest {
   @AfterEach
   public void close() throws IOException {
     closeWriter();
-    map.close();
+    if (map != null) {
+      map.close();
+    }
   }
 
   protected void put(long key, long value) {
@@ -373,35 +375,105 @@ public abstract class LongLongMapTest {
     }
   }
 
-  public static class ArrayDirectSmallTest extends InterleavingWritersTest {
+  /** Tests for the in-memory array maps, which accept any keys below their limit in any order. */
+  public abstract static class ArrayInMemoryTest extends InterleavingWritersTest {
+    protected static final long MAX_KEY = 1L << 22;
 
-    @Override
-    protected LongLongMap create(Path path) {
-      return new ArrayLongLongMapRam(true, 4);
+    protected long maxKey() {
+      return MAX_KEY;
+    }
+
+    @Test
+    void rejectsKeysOutsideTheRange() {
+      var w = map.newWriter();
+      var block = w.newBlock();
+      long tooLarge = maxKey();
+      assertThrows(IllegalArgumentException.class, () -> block.put(tooLarge, 1));
+      assertThrows(IllegalArgumentException.class, () -> block.put(-1, 1));
+      w.close();
+      assertEquals(Long.MIN_VALUE, get(maxKey()));
+      assertEquals(Long.MIN_VALUE, get(-1));
+    }
+
+    @Test
+    void writesKeysInAnyOrder() {
+      put(maxKey() - 1, 1);
+      put(5, 2);
+      put(3_000_000, 3);
+      put(4, 4);
+      assertEquals(1, get(maxKey() - 1));
+      assertEquals(2, get(5));
+      assertEquals(3, get(3_000_000));
+      assertEquals(4, get(4));
+      assertEquals(Long.MIN_VALUE, get(6));
+    }
+
+    @Test
+    @Timeout(10)
+    void manyWritersShareSegments() throws InterruptedException {
+      int writers = 8;
+      int keys = 100_000;
+      var ready = new CyclicBarrier(writers);
+      AtomicReference<Throwable> failure = new AtomicReference<>();
+      List<Thread> threads = new ArrayList<>();
+      for (int t = 0; t < writers; t++) {
+        int offset = t;
+        threads.add(Thread.ofPlatform().start(() -> {
+          try (var w = map.newWriter(); var block = w.newBlock()) {
+            ready.await();
+            for (int i = offset; i < keys; i += writers) {
+              block.put(i, valueFor(i));
+            }
+          } catch (Exception | AssertionError e) {
+            failure.compareAndSet(null, e);
+          }
+        }));
+      }
+      for (var thread : threads) {
+        thread.join();
+      }
+      if (failure.get() != null) {
+        throw new AssertionError("writer failed", failure.get());
+      }
+      for (int i = 0; i < keys; i++) {
+        assertEquals(valueFor(i), get(i), "key " + i);
+      }
     }
   }
 
-  public static class ArrayDirectLargeTest extends InterleavingWritersTest {
+  /** {@link Storage#DIRECT} is off the heap on Linux, and falls back to the heap map elsewhere. */
+  public static class ArrayDirectTest extends ArrayInMemoryTest {
 
     @Override
     protected LongLongMap create(Path path) {
-      return new ArrayLongLongMapRam(true, 10);
+      return LongLongMap.from(LongLongMap.Type.ARRAY, Storage.DIRECT, new Storage.Params(path, false));
+    }
+
+    @Override
+    protected long maxKey() {
+      return ArrayLongLongMapRam.DEFAULT_MAX_KEY;
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void offHeapOnLinuxOtherwiseOnHeap() {
+      assertInstanceOf(ArrayLongLongMapOffHeap.class, map);
     }
   }
 
-  public static class ArrayRamLargeTest extends InterleavingWritersTest {
+  public static class ArrayRamLargeTest extends ArrayInMemoryTest {
 
     @Override
     protected LongLongMap create(Path path) {
-      return new ArrayLongLongMapRam(false, 10);
+      return new ArrayLongLongMapRam(14, MAX_KEY);
     }
   }
 
-  public static class ArrayRamSmallTest extends InterleavingWritersTest {
+  public static class ArrayRamSmallTest extends ArrayInMemoryTest {
 
     @Override
     protected LongLongMap create(Path path) {
-      return new ArrayLongLongMapRam(false, 4);
+      return new ArrayLongLongMapRam(2, MAX_KEY);
     }
   }
 
@@ -415,9 +487,7 @@ public abstract class LongLongMapTest {
           var params = new Storage.Params(path.resolve(variant), true);
           var estimatedSize = OsmReader.estimateNodeLocationUsage(type, storage, 70_000_000_000L, params.path());
           var usage = storage == Storage.MMAP ? estimatedSize.diskUsage() :
-            estimatedSize.get(
-              storage == Storage.DIRECT ? ResourceUsage.DIRECT_MEMORY : ResourceUsage.HEAP
-            );
+            estimatedSize.get(ResourceUsage.HEAP) + estimatedSize.get(ResourceUsage.OFF_HEAP_MEMORY);
           var sizeDescription = variant + " " + Format.defaultInstance().storage(usage);
           // sanity check that the estimate for a 70GB input file (~8 billion nodes, ids up to ~10 billion) is close to
           // ~4-5 bytes per node for compact and 8 bytes per id for array
@@ -435,11 +505,28 @@ public abstract class LongLongMapTest {
               assertEquals(3, map.get(2), variant);
               assertEquals(5, map.get(4), variant);
             }
+            // OsmReader and Planetiler both close the node map
+            map.close();
           } catch (IOException e) {
             throw new AssertionError(e);
           }
         }
       }
+    }
+
+    @Test
+    void inMemoryArrayEstimateGrowsWithInputSize(@TempDir Path path) {
+      long massachusettsPbfBytes = 312_000_000L;
+      for (Storage storage : List.of(Storage.RAM, Storage.DIRECT)) {
+        var estimate =
+          OsmReader.estimateNodeLocationUsage(LongLongMap.Type.ARRAY, storage, massachusettsPbfBytes, path);
+        boolean offHeap = storage == Storage.DIRECT && OS.LINUX.isCurrentOs();
+        var usage = estimate.get(offHeap ? ResourceUsage.OFF_HEAP_MEMORY : ResourceUsage.HEAP);
+        // Massachusetts' 38M nodes touch 70 GB of 1 MB heap segments and 87 GB of 2 MB huge pages
+        assertTrue(usage > 50_000_000_000L && usage < 100_000_000_000L, storage + " " + usage);
+      }
+      var mmap = OsmReader.estimateNodeLocationUsage(LongLongMap.Type.ARRAY, Storage.MMAP, massachusettsPbfBytes, path);
+      assertEquals(8 * 14_000_000_000L, mmap.diskUsage());
     }
   }
 }
