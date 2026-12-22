@@ -201,11 +201,11 @@ public class ConfiguredProfile implements Profile {
   @Override
   public List<OsmRelationInfo> preprocessOsmRelation(OsmElement.Relation relation) {
     if (inRelationFilters.isEmpty()) {
-      return null;
+      return List.of();
     }
     var matches =
       inRelationFilters.getMatches(new Contexts.ProcessRelation(rootContext, relation.id(), relation.tags(), null));
-    return matches.isEmpty() ? null : List.of(new MatchedRelation(relation.id(), relation.tags(), matches));
+    return matches.isEmpty() ? List.of() : List.of(new MatchedRelation(relation.id(), relation.tags(), matches));
   }
 
   @Override

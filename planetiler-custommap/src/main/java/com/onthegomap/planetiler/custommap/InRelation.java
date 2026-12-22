@@ -23,8 +23,8 @@ public record InRelation(Expression memberTest, Expression relationTest) impleme
     var memberTest = test.simplify();
     // for the filter that decides which relations we need to keep, ignore anything that can't be known until member match
     var relationTest = memberTest.ignore(e -> switch (e) {
-      case Expression.MatchAny any -> Contexts.ProcessRelation.ROLE.equals(any.field());
-      case Expression.MatchField field -> Contexts.ProcessRelation.ROLE.equals(field.field());
+      case Expression.MatchAny any -> Contexts.ProcessRelation.ROLE_KEY.equals(any.field());
+      case Expression.MatchField(var field) -> Contexts.ProcessRelation.ROLE_KEY.equals(field);
       case BooleanExpressionScript<?> script -> Contexts.ProcessRelation.usesRole(script.expressionText());
       default -> false;
     }).simplify();

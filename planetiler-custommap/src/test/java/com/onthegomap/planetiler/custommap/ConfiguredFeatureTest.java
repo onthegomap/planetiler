@@ -19,6 +19,7 @@ import com.onthegomap.planetiler.custommap.configschema.MergeLineStrings;
 import com.onthegomap.planetiler.custommap.configschema.MergePolygons;
 import com.onthegomap.planetiler.custommap.configschema.PostProcess;
 import com.onthegomap.planetiler.custommap.configschema.SchemaConfig;
+import com.onthegomap.planetiler.custommap.expression.ParseException;
 import com.onthegomap.planetiler.custommap.util.TestConfigurableUtils;
 import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
@@ -2283,8 +2284,6 @@ class ConfiguredFeatureTest {
               __in_relation__:
                 boundary: disputed
             else: false
-          - key: relations
-            value: '${ size(feature.relations) }'
       """;
     var line = newLineString(0, 0, 1, 1);
     var tags = Map.<String, Object>of("boundary", "administrative");
@@ -2294,12 +2293,11 @@ class ConfiguredFeatureTest {
       rel(2, "", Map.of("boundary", "disputed")));
     assertEquals(1, features.size());
     assertEquals(2, features.getFirst().getMinZoom());
-    // feature.relations only lists memberships matching an __in_relation__ in the feature's own include_when
-    assertEquals(Map.of("disputed", true, "relations", 0L), features.getFirst().getAttrsAtZoom(14));
+    assertEquals(Map.of("disputed", true), features.getFirst().getAttrsAtZoom(14));
 
     features = processWithRelations(layers, line, tags);
     assertEquals(8, features.getFirst().getMinZoom());
-    assertEquals(Map.of("disputed", false, "relations", 0L), features.getFirst().getAttrsAtZoom(14));
+    assertEquals(Map.of("disputed", false), features.getFirst().getAttrsAtZoom(14));
   }
 
   @Test
@@ -2321,9 +2319,9 @@ class ConfiguredFeatureTest {
     var infos = profile.preprocessOsmRelation(bus);
     assertEquals(1, infos.size());
     assertEquals(1, ((MatchedRelation) infos.getFirst()).filters().size());
-    assertNull(profile.preprocessOsmRelation(new OsmElement.Relation(2, new HashMap<>(Map.of("route", "train")),
-      List.of())));
-    assertNull(loadConfig(OSM_SOURCES + """
+    assertEquals(List.of(), profile.preprocessOsmRelation(new OsmElement.Relation(2,
+      new HashMap<>(Map.of("route", "train")), List.of())));
+    assertEquals(List.of(), loadConfig(OSM_SOURCES + """
       layers:
       - id: stops
         features:
@@ -2336,5 +2334,23 @@ class ConfiguredFeatureTest {
     var way = new OsmElement.Way(3);
     way.nodes().add(1, 2);
     assertTrue(profile.splitOsmWayAtIntersections(way));
+  }
+
+  @Test
+  void testFeatureRelationsNeedsInRelation() {
+    var config = OSM_SOURCES + """
+      layers:
+      - id: boundaries
+        features:
+        - source: osm
+          geometry: line
+          include_when:
+            boundary: administrative
+          attributes:
+          - key: admin_level
+            value: '${ min(feature.relations.map(r, int(r.tags.admin_level))) }'
+      """;
+    var exception = assertThrows(ParseException.class, () -> loadConfig(config));
+    assertTrue(exception.getMessage().startsWith("feature.relations needs an __in_relation__"), exception.getMessage());
   }
 }

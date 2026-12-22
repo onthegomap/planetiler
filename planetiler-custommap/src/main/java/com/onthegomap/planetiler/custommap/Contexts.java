@@ -295,7 +295,7 @@ public class Contexts {
   public record ProcessRelation(@Override Root root, long id, @Override Map<String, Object> tags, String role)
     implements NestedContext, WithTags {
 
-    static final String ROLE = "role";
+    static final String ROLE_KEY = "role";
     private static final String RELATION_TAGS = "relation.tags";
     private static final String RELATION_ID = "relation.id";
     private static final String RELATION_ROLE = "relation.role";
@@ -332,12 +332,12 @@ public class Contexts {
 
     @Override
     public Object getTag(String key) {
-      return ROLE.equals(key) ? role : tags.get(key);
+      return ROLE_KEY.equals(key) ? role : tags.get(key);
     }
 
     @Override
     public boolean hasTag(String key) {
-      return ROLE.equals(key) ? role != null : tags.containsKey(key);
+      return ROLE_KEY.equals(key) ? role != null : tags.containsKey(key);
     }
   }
 
@@ -539,13 +539,24 @@ public class Contexts {
     }
 
     public static ScriptEnvironment<FeaturePostMatch> description(Root root) {
-      return ProcessFeature.description(root)
+      return description(root, true);
+    }
+
+    /**
+     * Returns the post-match script environment, declaring {@code feature.relations} only when {@code withRelations}
+     * is true, so scripts of features that can't have relations fail to parse instead of always seeing an empty list.
+     */
+    public static ScriptEnvironment<FeaturePostMatch> description(Root root, boolean withRelations) {
+      var result = ProcessFeature.description(root)
         .forInput(FeaturePostMatch.class)
         .withDeclarations(
           Decls.newVar(MATCH_KEY, Decls.String),
-          Decls.newVar(MATCH_VALUE, Decls.Any),
-          Decls.newVar(FEATURE_RELATIONS, Decls.newListType(Decls.newMapType(Decls.String, Decls.Dyn)))
+          Decls.newVar(MATCH_VALUE, Decls.Any)
         );
+      return withRelations ?
+        result.withDeclarations(
+          Decls.newVar(FEATURE_RELATIONS, Decls.newListType(Decls.newMapType(Decls.String, Decls.Dyn)))) :
+        result;
     }
 
     /** Returns a copy of this context where {@code feature.relations} lists memberships matching {@code filters}. */
@@ -608,7 +619,12 @@ public class Contexts {
     private static final String VALUE = "value";
 
     public static ScriptEnvironment<FeatureAttribute> description(Root root) {
-      return FeaturePostMatch.description(root)
+      return description(root, true);
+    }
+
+    /** Returns the attribute script environment, see {@link FeaturePostMatch#description(Root, boolean)}. */
+    public static ScriptEnvironment<FeatureAttribute> description(Root root, boolean withRelations) {
+      return FeaturePostMatch.description(root, withRelations)
         .forInput(FeatureAttribute.class)
         .withDeclarations(Decls.newVar(VALUE, Decls.Any));
     }

@@ -11,6 +11,7 @@ import com.onthegomap.planetiler.custommap.configschema.FeatureGeometry;
 import com.onthegomap.planetiler.custommap.configschema.FeatureItem;
 import com.onthegomap.planetiler.custommap.configschema.FeatureLayer;
 import com.onthegomap.planetiler.custommap.configschema.PointLabelGrid;
+import com.onthegomap.planetiler.custommap.expression.ParseException;
 import com.onthegomap.planetiler.custommap.expression.ScriptEnvironment;
 import com.onthegomap.planetiler.expression.Expression;
 import com.onthegomap.planetiler.geo.GeometryException;
@@ -60,8 +61,6 @@ public class ConfiguredFeature {
     //Factory to treat OSM tag values as specific data type values
     this.tagValueProducer = tagValueProducer;
     processFeatureContext = Contexts.ProcessFeature.description(rootContext);
-    featurePostMatchContext = Contexts.FeaturePostMatch.description(rootContext);
-    featureAttributeContext = Contexts.FeatureAttribute.description(rootContext);
 
     //Test to determine whether this feature is included based on tagging
     Expression filter;
@@ -79,6 +78,9 @@ public class ConfiguredFeature {
       }
     });
     includeInRelationFilters = List.copyOf(inRelationFilters);
+    boolean withRelations = !includeInRelationFilters.isEmpty();
+    featurePostMatchContext = Contexts.FeaturePostMatch.description(rootContext, withRelations);
+    featureAttributeContext = Contexts.FeatureAttribute.description(rootContext, withRelations);
     if (!feature.source().isEmpty()) {
       filter = Expression.and(
         filter,
@@ -100,31 +102,39 @@ public class ConfiguredFeature {
 
     //Configure logic for each attribute in the output tile
     List<BiConsumer<Contexts.FeaturePostMatch, Feature>> processors = new ArrayList<>();
-    for (var attribute : feature.attributes()) {
-      processors.add(attributeProcessor(attribute));
+    try {
+      for (var attribute : feature.attributes()) {
+        processors.add(attributeProcessor(attribute));
+      }
+      processors.add(makeFeatureProcessor(feature.id(), Long.class, Feature::setId));
+      processors.add(makeFeatureProcessor(feature.minZoom(), Integer.class, Feature::setMinZoom));
+      processors.add(makeFeatureProcessor(feature.maxZoom(), Integer.class, Feature::setMaxZoom));
+      Double buffer = layer.buffer();
+      if (buffer != null) {
+        processors.add((c, f) -> f.setBufferPixels(buffer));
+      }
+
+      addPostProcessingImplications(layer, feature, processors, rootContext);
+
+      // per-feature tolerance settings should take precedence over defaults from post-processing config
+      processors.add(makeFeatureProcessor(feature.tolerance(), Double.class, Feature::setPixelTolerance));
+      processors
+        .add(makeFeatureProcessor(feature.toleranceAtMaxZoom(), Double.class, Feature::setPixelToleranceAtMaxZoom));
+
+      processors.add(makeFeatureProcessor(feature.pointLabelGrid(), PointLabelGrid.class,
+        (f, a) -> f.setPointLabelGridPixelSize(ZoomFunction.maxZoom(a.pixelSize().maxZoom(), a.pixelSize().value()))));
+      processors.add(makeFeatureProcessor(feature.pointLabelGrid(), PointLabelGrid.class,
+        (f, a) -> f.setPointLabelGridLimit(ZoomFunction.maxZoom(a.limit().maxZoom(), a.limit().value()))));
+      processors.add(makeFeatureProcessor(feature.sortKey(), Integer.class, Feature::setSortKey));
+      processors.add(makeFeatureProcessor(feature.sortKeyDescending(), Integer.class, Feature::setSortKeyDescending));
+
+    } catch (ParseException e) {
+      if (!withRelations && e.getMessage().contains("feature.relations")) {
+        throw new ParseException(
+          "feature.relations needs an __in_relation__ filter in the feature's include_when. " + e.getMessage());
+      }
+      throw e;
     }
-    processors.add(makeFeatureProcessor(feature.id(), Long.class, Feature::setId));
-    processors.add(makeFeatureProcessor(feature.minZoom(), Integer.class, Feature::setMinZoom));
-    processors.add(makeFeatureProcessor(feature.maxZoom(), Integer.class, Feature::setMaxZoom));
-    Double buffer = layer.buffer();
-    if (buffer != null) {
-      processors.add((c, f) -> f.setBufferPixels(buffer));
-    }
-
-    addPostProcessingImplications(layer, feature, processors, rootContext);
-
-    // per-feature tolerance settings should take precedence over defaults from post-processing config
-    processors.add(makeFeatureProcessor(feature.tolerance(), Double.class, Feature::setPixelTolerance));
-    processors
-      .add(makeFeatureProcessor(feature.toleranceAtMaxZoom(), Double.class, Feature::setPixelToleranceAtMaxZoom));
-
-    processors.add(makeFeatureProcessor(feature.pointLabelGrid(), PointLabelGrid.class,
-      (f, a) -> f.setPointLabelGridPixelSize(ZoomFunction.maxZoom(a.pixelSize().maxZoom(), a.pixelSize().value()))));
-    processors.add(makeFeatureProcessor(feature.pointLabelGrid(), PointLabelGrid.class,
-      (f, a) -> f.setPointLabelGridLimit(ZoomFunction.maxZoom(a.limit().maxZoom(), a.limit().value()))));
-    processors.add(makeFeatureProcessor(feature.sortKey(), Integer.class, Feature::setSortKey));
-    processors.add(makeFeatureProcessor(feature.sortKeyDescending(), Integer.class, Feature::setSortKeyDescending));
-
     featureProcessors = processors.stream().filter(Objects::nonNull).toList();
     splitAtIntersections = feature.geometry() == FeatureGeometry.SPLIT_LINE;
   }

@@ -18,7 +18,7 @@ class ConfiguredMapRelationTest {
   private static Mbtiles mbtiles;
 
   @BeforeAll
-  public static void runPlanetiler() throws Exception {
+  static void runPlanetiler() throws Exception {
     Path dbPath = tmpDir.resolve("output.mbtiles");
     ConfiguredMapMain.main(
       "--schema=" + TestConfigurableUtils.pathToTestResource("in_relation.yml"),
@@ -30,7 +30,7 @@ class ConfiguredMapRelationTest {
   }
 
   @AfterAll
-  public static void close() throws IOException {
+  static void close() throws IOException {
     mbtiles.close();
   }
 

@@ -607,7 +607,8 @@ Additional variables, on top of the process feature context:
 - `match_value` - the tag value associated with that key
 - `feature.relations` - list of the OSM relations the feature is a member of that match a
   [`__in_relation__`](#relation-membership) filter in its `include_when`, ordered by relation ID. Each item has `id`,
-  `role` (the feature's role in that relation) and `tags` (map with key/value tags from the relation)
+  `role` (the feature's role in that relation) and `tags` (map with key/value tags from the relation). A config that
+  uses it on a feature without `__in_relation__` in its `include_when` fails to load.
 
 ##### 4. Configure Attribute Context
 
@@ -794,6 +795,8 @@ expression on that relation, with two differences from other boolean expressions
 `__in_relation__` combines with tag filters through `__all__`, `__any__` and `__not__` like any other boolean expression,
 and works in `include_when` and `exclude_when` of features and attributes, and in `min_zoom` overrides. It only matches
 relations the element is a direct member of, not relations that contain those relations.
+Untagged nodes are only processed with `process_untagged_osm_nodes: true`, so set it to match untagged member nodes,
+for example the `via` node of turn restrictions.
 
 A feature still produces at most one output feature per input element, even when the element is a member of several
 matching relations. Use `feature.relations` in the [post-match context](#3-post-match-context) to get data from

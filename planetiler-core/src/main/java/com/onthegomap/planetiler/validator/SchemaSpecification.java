@@ -52,6 +52,11 @@ public record SchemaSpecification(List<Example> examples) {
     List<InputRelation> relations
   ) {
 
+    /** Creates an input feature that is not a member of any relation. */
+    public InputFeature(String source, String geometry, Map<String, String> tags) {
+      this(source, geometry, tags, List.of());
+    }
+
     @Override
     public Map<String, String> tags() {
       return tags == null ? Map.of() : tags;
