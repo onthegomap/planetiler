@@ -6,6 +6,7 @@ import com.google.api.expr.v1alpha1.Type;
 import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.geo.Unit;
 import com.onthegomap.planetiler.geo.WithGeometry;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.DoubleBinaryOperator;
@@ -17,8 +18,10 @@ import org.projectnessie.cel.common.types.BoolT;
 import org.projectnessie.cel.common.types.DoubleT;
 import org.projectnessie.cel.common.types.Err;
 import org.projectnessie.cel.common.types.IntT;
+import org.projectnessie.cel.common.types.ListT;
 import org.projectnessie.cel.common.types.NullT;
 import org.projectnessie.cel.common.types.StringT;
+import org.projectnessie.cel.common.types.pb.DefaultTypeAdapter;
 import org.projectnessie.cel.common.types.ref.Val;
 import org.projectnessie.cel.common.types.traits.Lister;
 import org.projectnessie.cel.common.types.traits.Mapper;
@@ -180,6 +183,14 @@ public class PlanetilerStdLib extends PlanetilerLib {
         Overload.unary("max", list -> reduceNumeric(list, Math::max, Math::max))
       ),
 
+      // list.distinct() -> the list without repeated values, keeping the first of each
+      new BuiltInFunction(
+        Decls.newFunction("distinct",
+          Decls.newInstanceOverload("distinct", List.of(Decls.newListType(T)), Decls.newListType(T))
+        ),
+        Overload.unary("distinct", list -> distinct((Lister) list))
+      ),
+
       new BuiltInFunction(
         Decls.newFunction("area",
           Decls.newInstanceOverload("area", List.of(GeometryVal.PROTO_TYPE, Decls.String), Decls.Double)
@@ -261,6 +272,18 @@ public class PlanetilerStdLib extends PlanetilerLib {
 
   private static Val getFromMap(Val map, Val key) {
     return map instanceof Mapper mapper ? mapper.find(key) : null;
+  }
+
+  private static Val distinct(Lister list) {
+    List<Val> result = new ArrayList<>();
+    for (var iterator = list.iterator(); iterator.hasNext().booleanValue();) {
+      Val next = iterator.next();
+      // Lists in configs are short, so comparing with everything kept so far is cheaper than hashing CEL values.
+      if (result.stream().noneMatch(kept -> kept.equal(next) == BoolT.True)) {
+        result.add(next);
+      }
+    }
+    return ListT.newValArrayList(DefaultTypeAdapter.Instance, result.toArray(Val[]::new));
   }
 
   private static Val reduceNumeric(Val list, LongBinaryOperator intFn, DoubleBinaryOperator doubleFn) {

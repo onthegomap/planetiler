@@ -59,6 +59,11 @@ class ExpressionTests {
     "max([1])|1|long",
     "min([1])|1|long",
 
+    "['b', 'a', 'b', 'c', 'a'].distinct().join(';')|b;a;c|string",
+    "size([1, 2, 1, 1].distinct())|2|long",
+    "size([{'a': 1}, {'a': 1}, {'a': 2}].distinct())|2|long",
+    "size([].distinct())|0|long",
+
     "args.arg_from_config|1|long",
     "args.arg_from_config + 1|2|long",
     "args[\"arg_from_config\"]|1|long",

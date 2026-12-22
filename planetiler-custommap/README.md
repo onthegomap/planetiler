@@ -648,6 +648,7 @@ in [PlanetilerStdLib](src/main/java/com/onthegomap/planetiler/custommap/expressi
 - `nullif(arg1, arg2)` returns null if arg1 is the same as arg2, otherwise arg1
 - `min(list<number>)` returns the minimum value from a list
 - `max(list<number>)` returns the maximum value from a list
+- `list.distinct()` returns the list without repeated values, keeping the first of each
 - map extensions:
   - `<map>.has(key)` returns true if the map contains a key
   - `<map>.has(key, value)` returns true if the map contains a key and the value for that key is value
