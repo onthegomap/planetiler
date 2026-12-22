@@ -16,7 +16,7 @@ layers:
         route: bus
     attributes:
     - key: refs
-      value: '${ feature.relations.map(r, r.tags.ref).join(";") }'
+      value: '${ feature.relations.map(r, has(r.tags.ref), r.tags.ref).join(";") }'
 - id: bus_stops
   features:
   - source: osm
@@ -29,4 +29,4 @@ layers:
     attributes:
     - key: name
     - key: refs
-      value: '${ feature.relations.map(r, r.tags.ref).join(";") }'
+      value: '${ feature.relations.map(r, has(r.tags.ref), r.tags.ref).join(";") }'

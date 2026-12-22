@@ -816,8 +816,11 @@ include_when:
       role: [ "", main ]
 attributes:
   - key: route_names
-    value: '${ feature.relations.map(r, r.tags.name).join(";") }'
+    value: '${ feature.relations.map(r, has(r.tags.name), r.tags.name).join(";") }'
 ```
+
+Reading a tag that a relation doesn't have is an error that drops the whole feature, so skip those relations with
+`has(r.tags.<key>)` as in the example above.
 
 ```yaml
 # bus stops and train platforms (role and route must come from the same relation)

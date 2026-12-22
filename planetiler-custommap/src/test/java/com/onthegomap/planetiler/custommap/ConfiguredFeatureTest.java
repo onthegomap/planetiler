@@ -2132,14 +2132,17 @@ class ConfiguredFeatureTest {
                 route: [train, railway]
           attributes:
           - key: routes
-            value: '${ feature.relations.map(r, r.tags.name).join(";") }'
+            value: '${ feature.relations.map(r, has(r.tags.name), r.tags.name).join(";") }'
       """;
     var line = newLineString(0, 0, 1, 1);
 
     assertEquals(Map.of("rail", Map.of("routes", "RE1;RB23")), attrsByLayer(layers, line, Map.of("railway", "rail"),
       rel(1, "", Map.of("route", "train", "name", "RE1")),
       rel(2, "", Map.of("route", "railway", "name", "RB23")),
-      rel(3, "", Map.of("route", "bus", "name", "Bus 1"))));
+      rel(3, "", Map.of("route", "bus", "name", "Bus 1")),
+      rel(4, "", Map.of("route", "train"))));
+    assertEquals(Map.of("rail", Map.of()), attrsByLayer(layers, line, Map.of("railway", "rail"),
+      rel(4, "", Map.of("route", "train"))));
     assertEquals(Map.of(), attrsByLayer(layers, line, Map.of("railway", "rail")));
     assertEquals(Map.of(), attrsByLayer(layers, line, Map.of("highway", "primary"),
       rel(1, "", Map.of("route", "train", "name", "RE1"))));
@@ -2159,13 +2162,14 @@ class ConfiguredFeatureTest {
               role: [stop, stop_entry_only]
           attributes:
           - key: stops
-            value: '${ feature.relations.map(r, r.tags.ref + ":" + r.role).join(";") }'
+            value: '${ feature.relations.map(r, has(r.tags.ref), r.tags.ref + ":" + r.role).join(";") }'
       """;
     var point = newPoint(0, 0);
 
     assertEquals(Map.of("stops", Map.of("stops", "1:stop;5:stop_entry_only")), attrsByLayer(layers, point, Map.of(),
       rel(1, "stop", Map.of("route", "bus", "ref", "1")),
       rel(2, "platform", Map.of("route", "bus", "ref", "2")),
+      rel(4, "stop", Map.of("route", "bus")),
       rel(5, "stop_entry_only", Map.of("route", "bus", "ref", "5"))));
     assertEquals(Map.of(), attrsByLayer(layers, point, Map.of(),
       rel(1, "platform", Map.of("route", "bus", "ref", "1")),
