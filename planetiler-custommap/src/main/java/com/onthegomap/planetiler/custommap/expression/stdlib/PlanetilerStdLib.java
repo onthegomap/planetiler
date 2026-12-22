@@ -7,6 +7,8 @@ import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.geo.Unit;
 import com.onthegomap.planetiler.geo.WithGeometry;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.DoubleBinaryOperator;
@@ -23,6 +25,7 @@ import org.projectnessie.cel.common.types.NullT;
 import org.projectnessie.cel.common.types.StringT;
 import org.projectnessie.cel.common.types.pb.DefaultTypeAdapter;
 import org.projectnessie.cel.common.types.ref.Val;
+import org.projectnessie.cel.common.types.traits.Comparer;
 import org.projectnessie.cel.common.types.traits.Lister;
 import org.projectnessie.cel.common.types.traits.Mapper;
 import org.projectnessie.cel.interpreter.functions.Overload;
@@ -191,6 +194,22 @@ public class PlanetilerStdLib extends PlanetilerLib {
         Overload.unary("distinct", list -> distinct((Lister) list))
       ),
 
+      // list.sort() -> the list in ascending order
+      new BuiltInFunction(
+        Decls.newFunction("sort",
+          Decls.newInstanceOverload("sort", List.of(Decls.newListType(T)), Decls.newListType(T))
+        ),
+        Overload.unary("sort", list -> sort((Lister) list))
+      ),
+
+      // list.reverse() -> the list in reverse order
+      new BuiltInFunction(
+        Decls.newFunction("reverse",
+          Decls.newInstanceOverload("reverse", List.of(Decls.newListType(T)), Decls.newListType(T))
+        ),
+        Overload.unary("reverse", list -> reverse((Lister) list))
+      ),
+
       new BuiltInFunction(
         Decls.newFunction("area",
           Decls.newInstanceOverload("area", List.of(GeometryVal.PROTO_TYPE, Decls.String), Decls.Double)
@@ -284,6 +303,33 @@ public class PlanetilerStdLib extends PlanetilerLib {
       }
     }
     return ListT.newValArrayList(DefaultTypeAdapter.Instance, result.toArray(Val[]::new));
+  }
+
+  private static Val sort(Lister list) {
+    try {
+      Val[] items = toArray(list);
+      Arrays.sort(items, PlanetilerStdLib::compare);
+      return ListT.newValArrayList(DefaultTypeAdapter.Instance, items);
+    } catch (RuntimeException e) {
+      return Err.newErr(e, "%s", e.getMessage());
+    }
+  }
+
+  private static int compare(Val a, Val b) {
+    if (a instanceof Comparer comparer && comparer.compare(b) instanceof IntT order) {
+      return (int) order.intValue();
+    }
+    throw new IllegalArgumentException("Bad elements of list for sort(): %s, %s".formatted(a, b));
+  }
+
+  private static Val reverse(Lister list) {
+    Val[] items = toArray(list);
+    Collections.reverse(Arrays.asList(items));
+    return ListT.newValArrayList(DefaultTypeAdapter.Instance, items);
+  }
+
+  private static Val[] toArray(Lister list) {
+    return IntStream.range(0, (int) list.size().intValue()).mapToObj(i -> list.get(IntT.intOf(i))).toArray(Val[]::new);
   }
 
   private static Val reduceNumeric(Val list, LongBinaryOperator intFn, DoubleBinaryOperator doubleFn) {

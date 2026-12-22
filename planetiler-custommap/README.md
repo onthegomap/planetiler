@@ -649,6 +649,8 @@ in [PlanetilerStdLib](src/main/java/com/onthegomap/planetiler/custommap/expressi
 - `min(list<number>)` returns the minimum value from a list
 - `max(list<number>)` returns the maximum value from a list
 - `list.distinct()` returns the list without repeated values, keeping the first of each
+- `list.sort()` returns the list in ascending order
+- `list.reverse()` returns the list in reverse order
 - map extensions:
   - `<map>.has(key)` returns true if the map contains a key
   - `<map>.has(key, value)` returns true if the map contains a key and the value for that key is value

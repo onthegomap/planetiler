@@ -2,12 +2,14 @@ package com.onthegomap.planetiler.custommap.expression;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.onthegomap.planetiler.config.Arguments;
 import com.onthegomap.planetiler.custommap.Contexts;
 import java.util.Map;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ExpressionTests {
   @ParameterizedTest
@@ -64,6 +66,15 @@ class ExpressionTests {
     "size([{'a': 1}, {'a': 1}, {'a': 2}].distinct())|2|long",
     "size([].distinct())|0|long",
 
+    "['b', 'a', 'c'].sort().join(';')|a;b;c|string",
+    "[3, 1, 2].sort()[0]|1|long",
+    "[2.5, 1.5].sort()[0]|1.5|double",
+    "size([].sort())|0|long",
+    "['b', 'a', 'c'].reverse().join(';')|c;a;b|string",
+    "['b', 'a', 'c'].sort().reverse().join(';')|c;b;a|string",
+    "size([].reverse())|0|long",
+    "[['b', 'c', 'a']].map(l, l.sort().join('') + l.reverse().join('') + l.join(''))[0]|abcacbbca|string",
+
     "args.arg_from_config|1|long",
     "args.arg_from_config + 1|2|long",
     "args[\"arg_from_config\"]|1|long",
@@ -90,5 +101,16 @@ class ExpressionTests {
       case "null" -> assertNull(result);
       default -> throw new IllegalArgumentException(type);
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+    "[1, 'a'].sort()",
+    "['a', null].sort()",
+  })
+  void testSortFailsOnIncomparableElements(String in) {
+    var context = Contexts.buildRootContext(Arguments.of(), Map.of());
+    var expression = ConfigExpressionScript.parse(in, context.description());
+    assertThrows(EvaluationException.class, () -> expression.apply(context));
   }
 }
