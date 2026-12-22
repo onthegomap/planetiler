@@ -15,7 +15,7 @@ import java.util.Map;
  * its members can test and use it in pass 2.
  *
  * @param id      the relation ID
- * @param tags    the relation's tags
+ * @param tags    the relation's tags that expressions read, see {@link RelationTagUsage}
  * @param filters the {@code __in_relation__} filters that this relation matched
  */
 public record MatchedRelation(long id, Map<String, Object> tags, List<InRelation> filters) implements OsmRelationInfo {

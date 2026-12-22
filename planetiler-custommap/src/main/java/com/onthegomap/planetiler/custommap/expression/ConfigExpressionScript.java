@@ -112,6 +112,9 @@ public class ConfigExpressionScript<I extends ScriptContext, O> implements Confi
       }
       scriptBuilder.withTypes(GeometryVal.PROTO_TYPE);
       var script = scriptBuilder.build();
+      if (description.root() != null) {
+        description.root().addRelationScript(string, description);
+      }
 
       return new ConfigExpressionScript<>(string, script, description, expected);
     } catch (ScriptCreateException e) {

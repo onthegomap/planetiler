@@ -161,6 +161,7 @@ public class Contexts {
     private final Map<String, Object> argumentValues = new HashMap<>();
     // Every __in_relation__ filter in the config, so pass 1 knows which relations to keep for pass 2.
     private final Set<InRelation> inRelationFilters = new LinkedHashSet<>();
+    private final RelationTagUsage relationTagUsage = new RelationTagUsage();
     public final Set<String> builtInArgs;
 
     public Arguments arguments() {
@@ -280,6 +281,15 @@ public class Contexts {
 
     void addInRelationFilter(InRelation filter) {
       inRelationFilters.add(filter);
+      relationTagUsage.addFilter(filter);
+    }
+
+    public void addRelationScript(String script, ScriptEnvironment<?> environment) {
+      relationTagUsage.addScript(script, environment);
+    }
+
+    RelationTagUsage relationTagUsage() {
+      return relationTagUsage;
     }
   }
 
@@ -296,7 +306,7 @@ public class Contexts {
     implements NestedContext, WithTags {
 
     static final String ROLE_KEY = "role";
-    private static final String RELATION_TAGS = "relation.tags";
+    static final String RELATION_TAGS = "relation.tags";
     private static final String RELATION_ID = "relation.id";
     private static final String RELATION_ROLE = "relation.role";
     // A text match can only find too many uses (like one inside a string), which just keeps extra relations in pass 1.
@@ -532,7 +542,7 @@ public class Contexts {
 
     private static final String MATCH_KEY = "match_key";
     private static final String MATCH_VALUE = "match_value";
-    private static final String FEATURE_RELATIONS = "feature.relations";
+    static final String FEATURE_RELATIONS = "feature.relations";
 
     public FeaturePostMatch(ProcessFeature parent, List<String> matchKeys) {
       this(parent, matchKeys, List.of());
@@ -543,8 +553,8 @@ public class Contexts {
     }
 
     /**
-     * Returns the post-match script environment, declaring {@code feature.relations} only when {@code withRelations}
-     * is true, so scripts of features that can't have relations fail to parse instead of always seeing an empty list.
+     * Returns the post-match script environment, declaring {@code feature.relations} only when {@code withRelations} is
+     * true, so scripts of features that can't have relations fail to parse instead of always seeing an empty list.
      */
     public static ScriptEnvironment<FeaturePostMatch> description(Root root, boolean withRelations) {
       var result = ProcessFeature.description(root)

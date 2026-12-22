@@ -2357,4 +2357,43 @@ class ConfiguredFeatureTest {
     var exception = assertThrows(ParseException.class, () -> loadConfig(config));
     assertTrue(exception.getMessage().startsWith("feature.relations needs an __in_relation__"), exception.getMessage());
   }
+
+  @Test
+  void testInRelationPass1KeepsTagsThatAreRead() {
+    var layers = """
+      layers:
+      - id: routes
+        features:
+        - source: osm
+          geometry: line
+          include_when:
+            __in_relation__:
+              route: bus
+              __any__:
+              - '${ relation.tags.network == "local" }'
+              - role: main
+          attributes:
+          - key: refs
+            value: '${ feature.relations.map(r, has(r.tags.ref), r.tags.ref).join(";") }'
+          - %s
+      """;
+    var tags = Map.<String, Object>of("route", "bus", "network", "local", "ref", "1", "name", "Bus 1", "operator", "x");
+    var bus = new OsmElement.Relation(1, new HashMap<>(tags), List.of());
+
+    // the feature's own name tag doesn't need the relation's
+    var kept = ((MatchedRelation) loadConfig(OSM_SOURCES + layers.formatted("key: name"))
+      .preprocessOsmRelation(bus).getFirst()).tags();
+    for (String key : List.of("route", "network", "ref")) {
+      assertEquals(tags.get(key), kept.get(key), key);
+    }
+    assertFalse(kept.containsKey("operator"), kept.toString());
+
+    // a dynamic key or a whole relation as a value needs every tag
+    for (String value : List.of("feature.relations.map(r, r.tags[feature.tags.key])", "feature.relations")) {
+      var keptForValue = ((MatchedRelation) loadConfig(OSM_SOURCES + layers.formatted(
+        "{ key: tag, value: '${ " + value + " }' }"))
+        .preprocessOsmRelation(bus).getFirst()).tags();
+      assertEquals(tags, keptForValue, value);
+    }
+  }
 }

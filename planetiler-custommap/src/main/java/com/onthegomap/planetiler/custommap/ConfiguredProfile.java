@@ -205,7 +205,11 @@ public class ConfiguredProfile implements Profile {
     }
     var matches =
       inRelationFilters.getMatches(new Contexts.ProcessRelation(rootContext, relation.id(), relation.tags(), null));
-    return matches.isEmpty() ? List.of() : List.of(new MatchedRelation(relation.id(), relation.tags(), matches));
+    if (matches.isEmpty()) {
+      return List.of();
+    }
+    var tags = rootContext.relationTagUsage().keepUsed(relation.tags());
+    return List.of(new MatchedRelation(relation.id(), tags, matches));
   }
 
   @Override
