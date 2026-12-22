@@ -652,7 +652,16 @@ in [PlanetilerStdLib](src/main/java/com/onthegomap/planetiler/custommap/expressi
 - `list.sort()` returns the list in ascending order: numbers by value, where integers and decimals can be mixed,
   strings by character code, so `"B"` comes before `"a"`, and `false` before `true`. It fails when two elements cannot
   be compared, such as a number and a string, or a null.
+- `list.sortBy(x, key)` returns the list in ascending order of `key`, an expression computed for each element `x`, for
+  example `list.sortBy(x, size(x))`. Keys are compared as `list.sort()` compares elements, and elements with equal keys
+  keep their order.
 - `list.reverse()` returns the list in reverse order
+- `list.flatten()` returns the list with each nested list replaced by its elements, one level deep
+- `list.flatten(depth)` does the same for `depth` levels of nesting
+- `list.slice(start, end)` returns the elements from index `start` up to, but not including, index `end`
+- `list.first()` returns the first element, or null if the list is empty
+- `list.last()` returns the last element, or null if the list is empty
+- `lists.range(n)` returns the list of integers from 0 to `n - 1`
 - map extensions:
   - `<map>.has(key)` returns true if the map contains a key
   - `<map>.has(key, value)` returns true if the map contains a key and the value for that key is value

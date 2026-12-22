@@ -78,6 +78,38 @@ class ExpressionTests {
     "size([].reverse())|0|long",
     "[['b', 'c', 'a']].map(l, l.sort().join('') + l.reverse().join('') + l.join(''))[0]|abcacbbca|string",
 
+    "['bb', 'a', 'ccc'].sortBy(x, size(x)).join(';')|a;bb;ccc|string",
+    "[{'n': 'x', 'k': 2}, {'n': 'y', 'k': 1}].sortBy(e, e.k).map(e, e.n).join('')|yx|string",
+    "[['b', 'a'], ['c']].sortBy(l, size(l)).map(l, l.sortBy(x, x).join('')).join(';')|c;ab|string",
+    "[[2, 1], [0]].sortBy(l, l.sortBy(x, x)[0])[0][0]|0|long",
+    "[3, 1, 2].sortBy(x, x % 2).map(x, string(x)).join('')|231|string",
+    "size([].sortBy(x, x))|0|long",
+    "[2, 1].sort().map(x, string(x)).join('') + ['b', 'a'].sort().join('')|12ab|string",
+    "[2, 1].sortBy(x, -x).map(x, string(x)).join('') + ['b', 'a'].sortBy(x, x).join('')|21ab|string",
+    "string([1, 2].reverse()[0]) + ['a', 'b'].reverse()[0]|2b|string",
+
+    "[1, [2, 3], [4]].flatten().map(x, string(x)).join('')|1234|string",
+    "size([1, [2, [3, 4]]].flatten())|3|long",
+    "size([1, 2, [], [], [3, 4]].flatten())|4|long",
+    "size([1, [2, [3, [4]]]].flatten(2))|4|long",
+    "size([1, [2, [3, [4]]]].flatten(3))|4|long",
+    "size([1, [2]].flatten(0))|2|long",
+
+    "['a', 'b', 'c', 'd'].slice(1, 3).join('')|bc|string",
+    "['a', 'b', 'c', 'd'].slice(2, 4).join('')|cd|string",
+    "size(['a'].slice(1, 1))|0|long",
+    "string([1, 2].slice(1, 2)[0]) + ['a', 'b'].slice(0, 1)[0]|2a|string",
+
+    "['a', 'b'].first()|a|string",
+    "['a', 'b'].last()|b|string",
+    "[].first()||null",
+    "[].last()||null",
+    "coalesce([].first(), 'x')|x|string",
+    "string([1, 2].first()) + ['a', 'b'].last()|1b|string",
+
+    "lists.range(4).map(x, string(x)).join('')|0123|string",
+    "size(lists.range(0))|0|long",
+
     "args.arg_from_config|1|long",
     "args.arg_from_config + 1|2|long",
     "args[\"arg_from_config\"]|1|long",
@@ -110,8 +142,15 @@ class ExpressionTests {
   @ValueSource(strings = {
     "[1, 'a'].sort()",
     "['a', null].sort()",
+    "[1, 'a'].sortBy(x, x)",
+    "[[1], [2]].sortBy(x, x)",
+    "['a', 'b'].sortBy(x, null)",
+    "[1].flatten(-1)",
+    "[1, 2].slice(-1, 1)",
+    "[1, 2].slice(2, 1)",
+    "[1, 2].slice(0, 3)",
   })
-  void testSortFailsOnIncomparableElements(String in) {
+  void testListFunctionFailsOnBadInput(String in) {
     var context = Contexts.buildRootContext(Arguments.of(), Map.of());
     var expression = ConfigExpressionScript.parse(in, context.description());
     assertThrows(EvaluationException.class, () -> expression.apply(context));
