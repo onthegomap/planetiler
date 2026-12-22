@@ -2197,7 +2197,9 @@ class ConfiguredFeatureTest {
         - source: osm
           geometry: line
           include_when:
-            __in_relation__: '${ relation.role == "stop" }'
+            __in_relation__:
+              route: bus
+              __all__: [ '${ relation.role == "stop" }' ]
       """;
     var line = newLineString(0, 0, 1, 1);
 
@@ -2208,8 +2210,9 @@ class ConfiguredFeatureTest {
     assertEquals(Map.of(), attrsByLayer(layers, line, Map.of(), rel(2, "", Map.of()), rel(3, "", Map.of())));
     assertEquals(Map.of("national", Map.of()), attrsByLayer(layers, line, Map.of(),
       rel(1, "", Map.of("network", "ncn"))));
-    assertEquals(Map.of("stops", Map.of()), attrsByLayer(layers, line, Map.of(), rel(4, "stop", Map.of())));
-    assertEquals(Map.of(), attrsByLayer(layers, line, Map.of(), rel(4, "platform", Map.of())));
+    assertEquals(Map.of("stops", Map.of()), attrsByLayer(layers, line, Map.of(),
+      rel(4, "stop", Map.of("route", "bus"))));
+    assertEquals(Map.of(), attrsByLayer(layers, line, Map.of(), rel(4, "platform", Map.of("route", "bus"))));
   }
 
   @Test

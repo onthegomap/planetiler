@@ -114,6 +114,11 @@ public class BooleanExpressionParser<T extends ScriptContext> {
     var relationParser = new BooleanExpressionParser<>(TagValueProducer.EMPTY,
       Contexts.ProcessRelation.description(context.root()), Expression::and);
     var result = InRelation.of(relationParser.parse(value));
+    // Pass 1 would keep every relation with all of its tags until pass 2, so make users ask for that explicitly.
+    if (Expression.TRUE.equals(result.relationTest())) {
+      throw new ParseException(
+        "__in_relation__ must test relation tags or ID, use type: __any__ to match any relation: " + value);
+    }
     context.root().addInRelationFilter(result);
     return result;
   }

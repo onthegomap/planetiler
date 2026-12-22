@@ -11,6 +11,8 @@ import com.onthegomap.planetiler.util.YAML;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class BooleanExpressionParserTest {
   private static final TagValueProducer TVP = new TagValueProducer(Map.of());
@@ -339,5 +341,28 @@ class BooleanExpressionParserTest {
       """, Object.class);
     assertThrows(ParseException.class,
       () -> BooleanExpressionParser.parse(expression, TVP, TestContexts.ROOT_CONTEXT));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+    "{}",
+    "{ role: stop }",
+    "'${ relation.role == \"stop\" }'",
+  })
+  void testInRelationMustTestRelation(String filter) {
+    Object expression = YAML.load("__in_relation__: " + filter, Object.class);
+    assertThrows(ParseException.class,
+      () -> BooleanExpressionParser.parse(expression, TVP, TestContexts.ROOT_CONTEXT));
+  }
+
+  @Test
+  void testInRelationAnyRelation() {
+    var root = Contexts.emptyRoot();
+    BooleanExpressionParser.parse(YAML.load("""
+      __in_relation__:
+        type: __any__
+        role: stop
+      """, Object.class), TVP, Contexts.ProcessFeature.description(root));
+    assertEquals(matchField("type"), root.inRelationFilters().getFirst().relationTest());
   }
 }
