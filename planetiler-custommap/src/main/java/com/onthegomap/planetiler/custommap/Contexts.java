@@ -22,10 +22,12 @@ import com.onthegomap.planetiler.reader.osm.OsmSourceFeature;
 import com.onthegomap.planetiler.util.Try;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.projectnessie.cel.checker.Decls;
@@ -157,6 +159,8 @@ public class Contexts {
     private final ScriptEnvironment<Root> description;
     private final Map<String, Val> bindings = new HashMap<>();
     private final Map<String, Object> argumentValues = new HashMap<>();
+    // Every __in_relation__ filter in the config, so pass 1 knows which relations to keep for pass 2.
+    private final Set<InRelation> inRelationFilters = new LinkedHashSet<>();
     public final Set<String> builtInArgs;
 
     public Arguments arguments() {
@@ -268,6 +272,73 @@ public class Contexts {
     public ProcessFeature createProcessFeatureContext(SourceFeature sourceFeature, TagValueProducer tagValueProducer) {
       return new ProcessFeature(this, sourceFeature, tagValueProducer);
     }
+
+    /** Returns every {@code __in_relation__} filter parsed from expressions that use this root context. */
+    public List<InRelation> inRelationFilters() {
+      return List.copyOf(inRelationFilters);
+    }
+
+    void addInRelationFilter(InRelation filter) {
+      inRelationFilters.add(filter);
+    }
+  }
+
+  /**
+   * Context available when matching an OSM relation membership against a {@code __in_relation__} filter.
+   * <p>
+   * Tag tests see the relation's tags, except {@code role} which is the member's role in the relation.
+   *
+   * @param id   The relation ID
+   * @param tags The relation's tags
+   * @param role The member's role in the relation, or null when testing the relation without a member
+   */
+  public record ProcessRelation(@Override Root root, long id, @Override Map<String, Object> tags, String role)
+    implements NestedContext, WithTags {
+
+    static final String ROLE = "role";
+    private static final String RELATION_TAGS = "relation.tags";
+    private static final String RELATION_ID = "relation.id";
+    private static final String RELATION_ROLE = "relation.role";
+    // A text match can only find too many uses (like one inside a string), which just keeps extra relations in pass 1.
+    private static final Pattern USES_ROLE = Pattern.compile("\\brelation\\s*\\.\\s*role\\b");
+
+    public static ScriptEnvironment<ProcessRelation> description(Root root) {
+      return root.description()
+        .forInput(ProcessRelation.class)
+        .withDeclarations(
+          Decls.newVar(RELATION_TAGS, Decls.newMapType(Decls.String, Decls.Any)),
+          Decls.newVar(RELATION_ID, Decls.Int),
+          Decls.newVar(RELATION_ROLE, Decls.String)
+        );
+    }
+
+    /** Returns true if {@code script} might read the member's role, which pass 1 does not know yet. */
+    static boolean usesRole(String script) {
+      return USES_ROLE.matcher(script).find();
+    }
+
+    @Override
+    public Object apply(String key) {
+      if (key == null) {
+        return null;
+      }
+      return switch (key) {
+        case RELATION_TAGS -> ProcessFeature.mapWithDefault(tags, NullT.NullValue);
+        case RELATION_ID -> id;
+        case RELATION_ROLE -> role;
+        default -> root.apply(key);
+      };
+    }
+
+    @Override
+    public Object getTag(String key) {
+      return ROLE.equals(key) ? role : tags.get(key);
+    }
+
+    @Override
+    public boolean hasTag(String key) {
+      return ROLE.equals(key) ? role != null : tags.containsKey(key);
+    }
   }
 
   private interface NestedContext extends ScriptContext {
@@ -286,7 +357,7 @@ public class Contexts {
    * Makes nested contexts adhere to {@link WithTags} and {@link WithGeometryType} by recursively fetching source
    * feature from the root context.
    */
-  private interface FeatureContext extends ScriptContext, WithTags, WithGeometryType, NestedContext, WithSourceLayer,
+  interface FeatureContext extends ScriptContext, WithTags, WithGeometryType, NestedContext, WithSourceLayer,
     WithSource {
 
     default FeatureContext parent() {
@@ -447,23 +518,53 @@ public class Contexts {
    * Context available after a feature has been matched.
    * <p>
    * Adds {@code match_key} and {@code match_value} variables that capture which tag key/value caused the feature to be
-   * included.
+   * included, and {@code feature.relations}: the feature's memberships in relations that match a
+   * {@code __in_relation__} filter from its {@code include_when}, each with {@code id}, {@code role} and {@code tags},
+   * ordered by relation ID.
    *
-   * @param parent    The parent context
-   * @param matchKeys Keys that triggered the match
+   * @param parent            The parent context
+   * @param matchKeys         Keys that triggered the match
+   * @param inRelationFilters The {@code __in_relation__} filters that {@code feature.relations} lists memberships for
    */
-  public record FeaturePostMatch(@Override ProcessFeature parent, List<String> matchKeys) implements FeatureContext {
+  public record FeaturePostMatch(
+    @Override ProcessFeature parent, List<String> matchKeys, List<InRelation> inRelationFilters
+  ) implements FeatureContext {
 
     private static final String MATCH_KEY = "match_key";
     private static final String MATCH_VALUE = "match_value";
+    private static final String FEATURE_RELATIONS = "feature.relations";
+
+    public FeaturePostMatch(ProcessFeature parent, List<String> matchKeys) {
+      this(parent, matchKeys, List.of());
+    }
 
     public static ScriptEnvironment<FeaturePostMatch> description(Root root) {
       return ProcessFeature.description(root)
         .forInput(FeaturePostMatch.class)
         .withDeclarations(
           Decls.newVar(MATCH_KEY, Decls.String),
-          Decls.newVar(MATCH_VALUE, Decls.Any)
+          Decls.newVar(MATCH_VALUE, Decls.Any),
+          Decls.newVar(FEATURE_RELATIONS, Decls.newListType(Decls.newMapType(Decls.String, Decls.Dyn)))
         );
+    }
+
+    /** Returns a copy of this context where {@code feature.relations} lists memberships matching {@code filters}. */
+    public FeaturePostMatch withInRelationFilters(List<InRelation> filters) {
+      return new FeaturePostMatch(parent, matchKeys, filters);
+    }
+
+    private List<Map<String, Object>> relations() {
+      if (inRelationFilters.isEmpty()) {
+        return List.of();
+      }
+      return feature().relationInfo(MatchedRelation.class).stream()
+        .filter(member -> inRelationFilters.stream().anyMatch(filter -> filter.accepts(member, root())))
+        .map(member -> Map.<String, Object>of(
+          "id", member.relation().id(),
+          "role", member.role(),
+          "tags", ProcessFeature.mapWithDefault(member.relation().tags(), NullT.NullValue)
+        ))
+        .toList();
     }
 
     @Override
@@ -472,6 +573,7 @@ public class Contexts {
         return switch (key) {
           case MATCH_KEY -> wrapNullable(matchKey());
           case MATCH_VALUE -> wrapNullable(matchValue());
+          case FEATURE_RELATIONS -> relations();
           default -> parent.apply(key);
         };
       } else {

@@ -18,6 +18,7 @@ import com.onthegomap.planetiler.reader.SourceFeature;
 import com.onthegomap.planetiler.util.ZoomFunction;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -44,6 +45,7 @@ public class ConfiguredFeature {
   private final ScriptEnvironment<Contexts.FeatureAttribute> featureAttributeContext;
   private ScriptEnvironment<Contexts.FeaturePostMatch> featurePostMatchContext;
   private final boolean splitAtIntersections;
+  private final List<InRelation> includeInRelationFilters;
 
 
   public ConfiguredFeature(FeatureLayer layer, TagValueProducer tagValueProducer, FeatureItem feature,
@@ -70,6 +72,13 @@ public class ConfiguredFeature {
         BooleanExpressionParser.parse(feature.includeWhen(), tagValueProducer,
           processFeatureContext);
     }
+    Set<InRelation> inRelationFilters = new LinkedHashSet<>();
+    filter.visit(e -> {
+      if (e instanceof InRelation inRelation) {
+        inRelationFilters.add(inRelation);
+      }
+    });
+    includeInRelationFilters = List.copyOf(inRelationFilters);
     if (!feature.source().isEmpty()) {
       filter = Expression.and(
         filter,
@@ -380,10 +389,11 @@ public class ConfiguredFeature {
     // Ensure that this feature is from the correct source (index should enforce this, so just check when assertions enabled)
     assert sources.isEmpty() || sources.contains(sourceFeature.getSource());
 
+    var postMatch = includeInRelationFilters.isEmpty() ? context : context.withInRelationFilters(includeInRelationFilters);
     var f = geometryFactory.apply(features);
     if (!f.isEmpty()) {
       for (var processor : featureProcessors) {
-        processor.accept(context, f);
+        processor.accept(postMatch, f);
       }
     }
   }

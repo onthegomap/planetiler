@@ -75,11 +75,20 @@ public record MultiExpression<T>(List<Entry<T>> expressions) implements Simplifi
     return switch (expression) {
       case Expression.Or(var children) -> children.stream().anyMatch(MultiExpression::mustAlwaysEvaluate);
       case Expression.And(var children) -> children.stream().allMatch(MultiExpression::mustAlwaysEvaluate);
-      case Expression.Not(var child) -> !mustAlwaysEvaluate(child);
+      case Expression.Not(var child) -> !dependsOnlyOnTags(child) || !mustAlwaysEvaluate(child);
       case Expression.MatchAny any when any.mustAlwaysEvaluate() -> true;
       case null, default -> !(expression instanceof Expression.MatchAny) &&
         !(expression instanceof Expression.MatchField) &&
         !FALSE.equals(expression);
+    };
+  }
+
+  private static boolean dependsOnlyOnTags(Expression expression) {
+    return switch (expression) {
+      case Expression.Not(var child) -> dependsOnlyOnTags(child);
+      case Expression.Or(var children) -> children.stream().allMatch(MultiExpression::dependsOnlyOnTags);
+      case Expression.And(var children) -> children.stream().allMatch(MultiExpression::dependsOnlyOnTags);
+      case null, default -> expression instanceof Expression.DependsOnlyOnTags;
     };
   }
 

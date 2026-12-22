@@ -64,7 +64,7 @@ public abstract class SourceFeature extends WithGeometry
   }
 
   /**
-   * Returns a list of OSM relations that this element belongs to.
+   * Returns a list of OSM relations that this element belongs to, ordered by relation ID.
    * <p>
    * Use {@link #relationInfo(Class, boolean)} to include super-relations.
    *

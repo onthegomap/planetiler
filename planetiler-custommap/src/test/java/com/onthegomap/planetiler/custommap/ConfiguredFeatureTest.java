@@ -25,11 +25,16 @@ import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.reader.SimpleFeature;
 import com.onthegomap.planetiler.reader.SourceFeature;
 import com.onthegomap.planetiler.reader.osm.OsmElement;
+import com.onthegomap.planetiler.reader.osm.OsmReader;
+import com.onthegomap.planetiler.reader.osm.OsmRelationInfo;
 import com.onthegomap.planetiler.reader.osm.OsmSourceFeature;
 import com.onthegomap.planetiler.stats.Stats;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -2066,5 +2071,267 @@ class ConfiguredFeatureTest {
           geometry: point
       """.formatted(option);
     assertEquals(expected, loadConfig(config).processUntaggedOsmNodes());
+  }
+
+  private static final String OSM_SOURCES = """
+    sources:
+      osm:
+        type: osm
+        url: geofabrik:rhode-island
+        local_path: data/rhode-island.osm.pbf
+    """;
+
+  private record Membership(long id, String role, Map<String, Object> tags) {}
+
+  private static Membership rel(long id, String role, Map<String, Object> tags) {
+    return new Membership(id, role, tags);
+  }
+
+  private List<Feature> processWithRelations(String layers, Geometry geometry, Map<String, Object> tags,
+    Membership... memberships) {
+    var profile = loadConfig(OSM_SOURCES + layers);
+    // Runs each relation through pass 1 like OsmReader does, so only the relations the profile keeps are visible.
+    List<OsmReader.RelationMember<OsmRelationInfo>> relations = new ArrayList<>();
+    for (var membership : memberships) {
+      var infos = profile.preprocessOsmRelation(
+        new OsmElement.Relation(membership.id(), new HashMap<>(membership.tags()), List.of()));
+      if (infos != null) {
+        infos.forEach(info -> relations.add(new OsmReader.RelationMember<>(membership.role(), info)));
+      }
+    }
+    var sourceFeature = SimpleFeature.createFakeOsmFeature(geometry, tags, "osm", null, 1, relations, OSM_INFO);
+    var features = new FeatureCollector.Factory(planetilerConfig, Stats.inMemory()).get(sourceFeature);
+    profile.processFeature(sourceFeature, features);
+    List<Feature> result = new ArrayList<>();
+    features.forEach(result::add);
+    return result;
+  }
+
+  private Map<String, Map<String, Object>> attrsByLayer(String layers, Geometry geometry, Map<String, Object> tags,
+    Membership... memberships) {
+    Map<String, Map<String, Object>> result = new TreeMap<>();
+    for (var feature : processWithRelations(layers, geometry, tags, memberships)) {
+      result.put(feature.getLayer(), feature.getAttrsAtZoom(14));
+    }
+    return result;
+  }
+
+  @Test
+  void testInRelationRouteSegments() {
+    var layers = """
+      layers:
+      - id: rail
+        features:
+        - source: osm
+          geometry: line
+          include_when:
+            __all__:
+              railway: rail
+              __in_relation__:
+                route: [train, railway]
+          attributes:
+          - key: routes
+            value: '${ feature.relations.map(r, r.tags.name).join(";") }'
+      """;
+    var line = newLineString(0, 0, 1, 1);
+
+    assertEquals(Map.of("rail", Map.of("routes", "RE1;RB23")), attrsByLayer(layers, line, Map.of("railway", "rail"),
+      rel(1, "", Map.of("route", "train", "name", "RE1")),
+      rel(2, "", Map.of("route", "railway", "name", "RB23")),
+      rel(3, "", Map.of("route", "bus", "name", "Bus 1"))));
+    assertEquals(Map.of(), attrsByLayer(layers, line, Map.of("railway", "rail")));
+    assertEquals(Map.of(), attrsByLayer(layers, line, Map.of("highway", "primary"),
+      rel(1, "", Map.of("route", "train", "name", "RE1"))));
+  }
+
+  @Test
+  void testInRelationStopsByRole() {
+    var layers = """
+      layers:
+      - id: stops
+        features:
+        - source: osm
+          geometry: point
+          include_when:
+            __in_relation__:
+              route: bus
+              role: [stop, stop_entry_only]
+          attributes:
+          - key: stops
+            value: '${ feature.relations.map(r, r.tags.ref + ":" + r.role).join(";") }'
+      """;
+    var point = newPoint(0, 0);
+
+    assertEquals(Map.of("stops", Map.of("stops", "1:stop;5:stop_entry_only")), attrsByLayer(layers, point, Map.of(),
+      rel(1, "stop", Map.of("route", "bus", "ref", "1")),
+      rel(2, "platform", Map.of("route", "bus", "ref", "2")),
+      rel(5, "stop_entry_only", Map.of("route", "bus", "ref", "5"))));
+    assertEquals(Map.of(), attrsByLayer(layers, point, Map.of(),
+      rel(1, "platform", Map.of("route", "bus", "ref", "1")),
+      rel(3, "stop", Map.of("route", "train", "ref", "RE1"))));
+  }
+
+  @Test
+  void testInRelationScripts() {
+    var layers = """
+      layers:
+      - id: in_both
+        features:
+        - source: osm
+          geometry: line
+          include_when:
+            __all__:
+            - __in_relation__: '${ relation.id == 1 }'
+            - __in_relation__: '${ relation.id == 2 }'
+          attributes:
+          - key: ids
+            value: '${ feature.relations.map(r, string(r.id)).join(";") }'
+      - id: national
+        features:
+        - source: osm
+          geometry: line
+          include_when:
+            __in_relation__: '${ relation.tags.network in ["icn", "ncn"] }'
+      - id: stops
+        features:
+        - source: osm
+          geometry: line
+          include_when:
+            __in_relation__: '${ relation.role == "stop" }'
+      """;
+    var line = newLineString(0, 0, 1, 1);
+
+    assertEquals(Map.of("in_both", Map.of("ids", "1;2")), attrsByLayer(layers, line, Map.of(),
+      rel(1, "", Map.of()),
+      rel(2, "", Map.of()),
+      rel(3, "", Map.of())));
+    assertEquals(Map.of(), attrsByLayer(layers, line, Map.of(), rel(2, "", Map.of()), rel(3, "", Map.of())));
+    assertEquals(Map.of("national", Map.of()), attrsByLayer(layers, line, Map.of(),
+      rel(1, "", Map.of("network", "ncn"))));
+    assertEquals(Map.of("stops", Map.of()), attrsByLayer(layers, line, Map.of(), rel(4, "stop", Map.of())));
+    assertEquals(Map.of(), attrsByLayer(layers, line, Map.of(), rel(4, "platform", Map.of())));
+  }
+
+  @Test
+  void testInRelationWithAnyAndNot() {
+    var layers = """
+      layers:
+      - id: rail
+        features:
+        - source: osm
+          geometry: line
+          include_when:
+            __any__:
+              railway: rail
+              __in_relation__:
+                route: train
+          exclude_when:
+            __in_relation__:
+              route: train
+              state: disused
+          attributes:
+          - key: in_route
+            value: '${ size(feature.relations) > 0 }'
+      - id: transit_stops
+        features:
+        - source: osm
+          geometry: line
+          include_when:
+            __in_relation__:
+              __any__:
+              - { route: bus, role: stop }
+              - { route: train, role: platform }
+      """;
+    var line = newLineString(0, 0, 1, 1);
+
+    assertEquals(Map.of("rail", Map.of("in_route", false)), attrsByLayer(layers, line, Map.of("railway", "rail")));
+    assertEquals(Map.of("rail", Map.of("in_route", true)), attrsByLayer(layers, line, Map.of(),
+      rel(1, "", Map.of("route", "train"))));
+    assertEquals(Map.of(), attrsByLayer(layers, line, Map.of("railway", "rail"),
+      rel(1, "", Map.of("route", "train", "state", "disused"))));
+    // the role and the route have to come from the same relation
+    assertEquals(Map.of("rail", Map.of("in_route", true)), attrsByLayer(layers, line, Map.of(),
+      rel(1, "stop", Map.of("route", "train")),
+      rel(2, "platform", Map.of("route", "bus"))));
+    assertEquals(Map.of("transit_stops", Map.of()), attrsByLayer(layers, line, Map.of(),
+      rel(2, "stop", Map.of("route", "bus"))));
+  }
+
+  @Test
+  void testInRelationInAttributesAndMinZoom() {
+    var layers = """
+      layers:
+      - id: boundaries
+        features:
+        - source: osm
+          geometry: line
+          min_zoom:
+            default_value: 8
+            overrides:
+              2:
+                __in_relation__:
+                  admin_level: 2
+          include_when:
+            boundary: administrative
+          attributes:
+          - key: disputed
+            value: true
+            include_when:
+              __in_relation__:
+                boundary: disputed
+            else: false
+          - key: relations
+            value: '${ size(feature.relations) }'
+      """;
+    var line = newLineString(0, 0, 1, 1);
+    var tags = Map.<String, Object>of("boundary", "administrative");
+
+    var features = processWithRelations(layers, line, tags,
+      rel(1, "", Map.of("boundary", "administrative", "admin_level", "2")),
+      rel(2, "", Map.of("boundary", "disputed")));
+    assertEquals(1, features.size());
+    assertEquals(2, features.getFirst().getMinZoom());
+    // feature.relations only lists memberships matching an __in_relation__ in the feature's own include_when
+    assertEquals(Map.of("disputed", true, "relations", 0L), features.getFirst().getAttrsAtZoom(14));
+
+    features = processWithRelations(layers, line, tags);
+    assertEquals(8, features.getFirst().getMinZoom());
+    assertEquals(Map.of("disputed", false, "relations", 0L), features.getFirst().getAttrsAtZoom(14));
+  }
+
+  @Test
+  void testInRelationPass1() {
+    var profile = loadConfig(OSM_SOURCES + """
+      layers:
+      - id: stops
+        features:
+        - source: osm
+          geometry: split_line
+          include_when:
+            __in_relation__:
+              route: bus
+              role: stop
+      """);
+    var bus = new OsmElement.Relation(1, new HashMap<>(Map.of("route", "bus")), List.of());
+
+    // pass 1 keeps relations before member roles are known
+    var infos = profile.preprocessOsmRelation(bus);
+    assertEquals(1, infos.size());
+    assertEquals(1, ((MatchedRelation) infos.getFirst()).filters().size());
+    assertNull(profile.preprocessOsmRelation(new OsmElement.Relation(2, new HashMap<>(Map.of("route", "train")),
+      List.of())));
+    assertNull(loadConfig(OSM_SOURCES + """
+      layers:
+      - id: stops
+        features:
+        - source: osm
+          geometry: line
+          include_when:
+            route: bus
+      """).preprocessOsmRelation(bus));
+    // ways get split in pass 1, before relation memberships are known
+    var way = new OsmElement.Way(3);
+    way.nodes().add(1, 2);
+    assertTrue(profile.splitOsmWayAtIntersections(way));
   }
 }

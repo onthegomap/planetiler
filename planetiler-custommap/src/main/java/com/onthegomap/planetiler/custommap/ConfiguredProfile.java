@@ -17,6 +17,7 @@ import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.reader.SourceFeature;
 import com.onthegomap.planetiler.reader.osm.OsmElement;
 import com.onthegomap.planetiler.reader.osm.OsmReader;
+import com.onthegomap.planetiler.reader.osm.OsmRelationInfo;
 import com.onthegomap.planetiler.reader.osm.OsmSourceFeature;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -38,6 +39,7 @@ public class ConfiguredProfile implements Profile {
   private final TagValueProducer tagValueProducer;
   private final Contexts.Root rootContext;
   private final Expression splitFeaturesAtWays;
+  private final Index<InRelation> inRelationFilters;
 
   public ConfiguredProfile(SchemaConfig schema, Contexts.Root rootContext) {
     this.schema = schema;
@@ -69,10 +71,14 @@ public class ConfiguredProfile implements Profile {
     }
 
     featureLayerMatcher = MultiExpression.of(configuredFeatureEntries).index();
+    inRelationFilters = MultiExpression.of(rootContext.inRelationFilters().stream()
+      .map(filter -> new Entry<>(filter, filter.relationTest()))
+      .toList()).index();
 
     splitFeaturesAtWays =
       splitAtIntersectionTests.isEmpty() ? null :
         Expression.or(splitAtIntersectionTests)
+          .ignore(InRelation.class::isInstance) // Ways get split in pass 1 before relation memberships are known.
           .replace(e -> e instanceof Expression.MatchSource || e instanceof Expression.MatchSourceLayer,
             Expression.TRUE)
           .replace(Expression.matchType("linestring"), Expression.TRUE)
@@ -190,6 +196,16 @@ public class ConfiguredProfile implements Profile {
 
   public FeatureLayer findFeatureLayer(String layerId) {
     return layersById.get(layerId);
+  }
+
+  @Override
+  public List<OsmRelationInfo> preprocessOsmRelation(OsmElement.Relation relation) {
+    if (inRelationFilters.isEmpty()) {
+      return null;
+    }
+    var matches =
+      inRelationFilters.getMatches(new Contexts.ProcessRelation(rootContext, relation.id(), relation.tags(), null));
+    return matches.isEmpty() ? null : List.of(new MatchedRelation(relation.id(), relation.tags(), matches));
   }
 
   @Override

@@ -605,6 +605,9 @@ Additional variables, on top of the process feature context:
 
 - `match_key` - string tag that triggered a match to include the feature in this layer
 - `match_value` - the tag value associated with that key
+- `feature.relations` - list of the OSM relations the feature is a member of that match a
+  [`__in_relation__`](#relation-membership) filter in its `include_when`, ordered by relation ID. Each item has `id`,
+  `role` (the feature's role in that relation) and `tags` (map with key/value tags from the relation)
 
 ##### 4. Configure Attribute Context
 
@@ -621,6 +624,17 @@ For example:
 # return the value associated with the matching tag, converted to lower case:
 value: '${ match_value.lowerAscii() }'
 ```
+
+##### 5. Relation Context
+
+Context available in [inline scripts](#inline-script-expression) inside an [`__in_relation__`](#relation-membership)
+filter.
+
+Additional variables, on top of the root context:
+
+- `relation.tags` - map with key/value tags from the relation
+- `relation.id` - numeric ID of the relation
+- `relation.role` - role of the element in the relation
 
 #### Built-In Functions
 
@@ -768,6 +782,46 @@ __all__:
     capital: [yes, "4"]
 ```
 
+### Relation Membership
+
+Use the `__in_relation__` keyword to match OSM nodes and ways that are members of a relation. Its value is a boolean
+expression on that relation, with two differences from other boolean expressions:
+
+- Every entry of a map inside `__in_relation__` must match, like `__all__`. Use a list of values or `__any__` for
+  alternatives.
+- `role` matches the element's role in the relation (`""` for no role). Every other key matches a tag of the relation.
+
+`__in_relation__` combines with tag filters through `__all__`, `__any__` and `__not__` like any other boolean expression,
+and works in `include_when` and `exclude_when` of features and attributes, and in `min_zoom` overrides. It only matches
+relations the element is a direct member of, not relations that contain those relations.
+
+A feature still produces at most one output feature per input element, even when the element is a member of several
+matching relations. Use `feature.relations` in the [post-match context](#3-post-match-context) to get data from
+those relations, for example:
+
+```yaml
+# railway tracks, and any other way that is part of a train route, with the names of the routes it is part of
+source: osm
+geometry: line
+include_when:
+  __any__:
+    railway: rail
+    __in_relation__:
+      type: route
+      route: train
+      role: [ "", main ]
+attributes:
+  - key: route_names
+    value: '${ feature.relations.map(r, r.tags.name).join(";") }'
+```
+
+```yaml
+# bus stops and train platforms (role and route must come from the same relation)
+__any__:
+  - __in_relation__: { route: bus, role: stop }
+  - __in_relation__: { route: train, role: platform }
+```
+
 ### Inline Boolean Expression Script
 
 You can also specify boolean logic with an [inline script](#inline-script-expression) that evaluates to `true`
@@ -823,6 +877,8 @@ docker run -v "$(pwd)/data":/data ghcr.io/onthegomap/planetiler:latest verify /d
   - `geometry` - Geometry type of the input feature, one of `point` `line` `polygon` or
     a [WKT](https://en.wikipedia.org/wiki/Well-known_text_representation_of_geometry) encoding of a specific geometry.
   - `tags` - Key/value attributes on the source feature.
+  - `relations` - OSM relations the input feature is a member of, each with optional `id` (defaults to its position in
+    the list starting at 1), `role` (defaults to `""`) and `tags`.
 - `output` - The output vector tile feature(s) this map to, or `[]` for no features. Allowed attributes:
   - `layer` - Vector tile layer of the expected output feature.
   - `geometry` - Geometry type of the expected output feature.

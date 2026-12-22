@@ -6,6 +6,9 @@ import com.onthegomap.planetiler.config.Arguments;
 import com.onthegomap.planetiler.config.PlanetilerConfig;
 import com.onthegomap.planetiler.geo.GeometryType;
 import com.onthegomap.planetiler.reader.SimpleFeature;
+import com.onthegomap.planetiler.reader.osm.OsmElement;
+import com.onthegomap.planetiler.reader.osm.OsmReader;
+import com.onthegomap.planetiler.reader.osm.OsmRelationInfo;
 import com.onthegomap.planetiler.stats.Stats;
 import com.onthegomap.planetiler.util.AnsiColors;
 import com.onthegomap.planetiler.util.FileWatcher;
@@ -16,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -147,6 +151,24 @@ public abstract class BaseSchemaValidator {
 
   private record FeatureWithOverrides(FeatureCollector.Feature feature, FeatureCollector.RangeWithTags overrides) {}
 
+  /** Returns the memberships the profile would give a feature in {@code relations} after preprocessing them. */
+  private static List<OsmReader.RelationMember<OsmRelationInfo>> relationMemberships(Profile profile,
+    List<SchemaSpecification.InputRelation> relations) {
+    List<OsmReader.RelationMember<OsmRelationInfo>> result = new ArrayList<>();
+    for (int i = 0; i < relations.size(); i++) {
+      var relation = relations.get(i);
+      long id = relation.id() == null ? i + 1L : relation.id();
+      var infos = profile.preprocessOsmRelation(
+        new OsmElement.Relation(id, new HashMap<>(relation.tags()), List.of()));
+      if (infos != null) {
+        for (var info : infos) {
+          result.add(new OsmReader.RelationMember<>(relation.role(), info));
+        }
+      }
+    }
+    return result;
+  }
+
   /** Returns the result of validating {@code profile} against the examples in {@code specification}. */
   public static Result validate(Profile profile, SchemaSpecification specification, PlanetilerConfig config) {
     var featureCollectorFactory = new FeatureCollector.Factory(config, Stats.inMemory());
@@ -155,7 +177,10 @@ public abstract class BaseSchemaValidator {
       var input = example.input();
       var expectedFeatures = example.output();
       var geometry = parseGeometry(input.geometry());
-      var feature = SimpleFeature.create(geometry, Map.copyOf(input.tags()), input.source(), null, 0);
+      var feature = input.relations().isEmpty() ?
+        SimpleFeature.create(geometry, Map.copyOf(input.tags()), input.source(), null, 0) :
+        SimpleFeature.createFakeOsmFeature(geometry, Map.copyOf(input.tags()), input.source(), null, 0,
+          relationMemberships(profile, input.relations()));
       var collector = featureCollectorFactory.get(feature);
       profile.processFeature(feature, collector);
       List<FeatureWithOverrides> result = new ArrayList<>();

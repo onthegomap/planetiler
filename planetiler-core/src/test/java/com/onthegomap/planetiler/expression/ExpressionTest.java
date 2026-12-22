@@ -398,4 +398,14 @@ class ExpressionTest {
     assertEquals(TRUE, expr.partialEvaluate(new PartialInput(Set.of(), Set.of("layer"), Map.of(), Set.of())));
     assertEquals(FALSE, expr.partialEvaluate(new PartialInput(Set.of(), Set.of("other layer"), Map.of(), Set.of())));
   }
+
+  @Test
+  void testIgnore() {
+    var unknown = matchAny("unknown", "x");
+    assertEquals(
+      and(matchAny("a", "b"), TRUE, not(FALSE), or(TRUE, not(not(TRUE)))),
+      and(matchAny("a", "b"), unknown, not(unknown), or(unknown, not(not(unknown))))
+        .ignore(unknown::equals)
+    );
+  }
 }

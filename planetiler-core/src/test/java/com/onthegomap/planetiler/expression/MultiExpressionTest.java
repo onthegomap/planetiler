@@ -749,6 +749,28 @@ class MultiExpressionTest {
     ))));
   }
 
+  @Test
+  void testNegatedCustomExpression() {
+    Expression matchAbc = (input, matchKeys) -> input.hasTag("abc");
+    var index = MultiExpression.of(List.of(
+      entry("a", not(matchAbc)),
+      entry("b", or(matchField("def"), not(matchAbc))),
+      entry("c", and(or(matchField("def"), matchAbc), not(matchAbc)))
+    )).index();
+
+    assertSameElements(List.of("a", "b"), index.getMatches(featureWithTags()));
+    assertSameElements(List.of("a", "b", "c"), index.getMatches(featureWithTags("def", "1")));
+    assertSameElements(List.of(), index.getMatches(featureWithTags("abc", "1")));
+  }
+
+  @Test
+  void testNegatedMatchType() {
+    var index = MultiExpression.of(List.of(entry("a", not(matchType("point"))))).index();
+
+    assertEquals(List.of(), index.getMatches(SimpleFeature.create(newPoint(0, 0), Map.of())));
+    assertEquals(List.of("a"), index.getMatches(SimpleFeature.create(newLineString(0, 0, 1, 1), Map.of())));
+  }
+
   private static <T> void assertSameElements(List<T> a, List<T> b) {
     assertEquals(
       a.stream().sorted(Comparator.comparing(Object::toString)).toList(),

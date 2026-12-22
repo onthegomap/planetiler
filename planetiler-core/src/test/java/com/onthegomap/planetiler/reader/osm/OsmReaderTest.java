@@ -13,6 +13,7 @@ import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.reader.SourceFeature;
 import com.onthegomap.planetiler.stats.Stats;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -678,6 +679,43 @@ class OsmReaderTest {
     assertEquals(List.of(), feature.relationInfo(OtherRelInfo.class));
     assertEquals(List.of(new OsmReader.RelationMember<>("rolename", new TestRelInfo(1, "name"), List.of())),
       feature.relationInfo(TestRelInfo.class));
+  }
+
+  @Test
+  void testNodeAndWayInRelationsOrderedById() {
+    record TestRelInfo(long id) implements OsmRelationInfo {}
+    OsmReader reader = new OsmReader("osm", () -> osmSource, nodeMap, multipolygons, new Profile.NullProfile() {
+      @Override
+      public List<OsmRelationInfo> preprocessOsmRelation(OsmElement.Relation relation) {
+        return List.of(new TestRelInfo(relation.id()));
+      }
+    }, stats);
+    var node1 = new OsmElement.Node(1, 0, 0);
+    var node2 = node(2, 0.75, 0.75);
+    var way = new OsmElement.Way(3);
+    way.nodes().add(node1.id(), node2.id());
+    List<OsmElement> elements = new ArrayList<>(List.of(node1, node2, way));
+    for (long id : new long[]{7, 5, 6}) {
+      var relation = new OsmElement.Relation(id);
+      relation.members().add(new OsmElement.Relation.Member(OsmElement.Type.WAY, 3, "way" + id));
+      relation.members().add(new OsmElement.Relation.Member(OsmElement.Type.NODE, 2, "node" + id));
+      elements.add(relation);
+    }
+
+    processPass1Block(reader, elements);
+    var nodeCache = reader.newNodeLocationProvider();
+
+    assertEquals(List.of(), reader.processNodePass2(node1).relationInfo(TestRelInfo.class));
+    assertEquals(List.of(
+      new OsmReader.RelationMember<>("node5", new TestRelInfo(5), List.of()),
+      new OsmReader.RelationMember<>("node6", new TestRelInfo(6), List.of()),
+      new OsmReader.RelationMember<>("node7", new TestRelInfo(7), List.of())
+    ), reader.processNodePass2(node2).relationInfo(TestRelInfo.class));
+    assertEquals(List.of(
+      new OsmReader.RelationMember<>("way5", new TestRelInfo(5), List.of()),
+      new OsmReader.RelationMember<>("way6", new TestRelInfo(6), List.of()),
+      new OsmReader.RelationMember<>("way7", new TestRelInfo(7), List.of())
+    ), reader.processWayPass2(way, nodeCache).relationInfo(TestRelInfo.class));
   }
 
   @Test
