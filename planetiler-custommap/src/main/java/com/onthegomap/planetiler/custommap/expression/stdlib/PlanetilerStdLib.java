@@ -77,7 +77,7 @@ public class PlanetilerStdLib extends PlanetilerLib {
       // nullif(a, b) -> null if a == b, otherwise a
       new BuiltInFunction(
         Decls.newFunction("nullif",
-          Decls.newOverload("nullif", List.of(T, T), T)
+          Decls.newParameterizedOverload("nullif", List.of(T, T), T, List.of("T"))
         ),
         Overload.binary("nullif", (a, b) -> Objects.equals(a, b) ? NullT.NullValue : a)
       ),
@@ -105,10 +105,10 @@ public class PlanetilerStdLib extends PlanetilerLib {
         Decls.newFunction("has",
           IntStream.range(0, VARARG_LIMIT)
             .mapToObj(
-              i -> Decls.newInstanceOverload("map_has_" + i, Stream.concat(
+              i -> Decls.newParameterizedInstanceOverload("map_has_" + i, Stream.concat(
                 Stream.of(Decls.newMapType(K, V), K),
                 IntStream.range(0, i).mapToObj(n -> V)
-              ).toList(), Decls.Bool)
+              ).toList(), Decls.Bool, List.of("K", "V"))
             ).toList()
         ),
         Overload.overload("has",
@@ -141,7 +141,8 @@ public class PlanetilerStdLib extends PlanetilerLib {
 
       // map.get(key) -> the value for key, or null if missing
       new BuiltInFunction(
-        Decls.newFunction("get", Decls.newInstanceOverload("get", List.of(Decls.newMapType(K, V), K), V)),
+        Decls.newFunction("get",
+          Decls.newParameterizedInstanceOverload("get", List.of(Decls.newMapType(K, V), K), V, List.of("K", "V"))),
         Overload.binary("get", (map, key) -> {
           try {
             var value = getFromMap(map, key);
@@ -155,7 +156,8 @@ public class PlanetilerStdLib extends PlanetilerLib {
       // map.getOrDefault(key, default) -> the value for key, or default if missing
       new BuiltInFunction(
         Decls.newFunction("getOrDefault",
-          Decls.newInstanceOverload("getOrDefault", List.of(Decls.newMapType(K, V), K, V), V)),
+          Decls.newParameterizedInstanceOverload("getOrDefault", List.of(Decls.newMapType(K, V), K, V), V,
+            List.of("K", "V"))),
         Overload.function("getOrDefault", args -> {
           try {
             var value = getFromMap(args[0], args[1]);
@@ -168,7 +170,9 @@ public class PlanetilerStdLib extends PlanetilerLib {
 
       // map.getOrKeep(key) -> the value for key, or the key itself if missing
       new BuiltInFunction(
-        Decls.newFunction("getOrKeep", Decls.newInstanceOverload("getOrKeep", List.of(Decls.newMapType(K, V), K), V)),
+        Decls.newFunction("getOrKeep",
+          Decls.newParameterizedInstanceOverload("getOrKeep", List.of(Decls.newMapType(K, V), K), V,
+            List.of("K", "V"))),
         Overload.binary("getOrKeep", (map, key) -> {
           try {
             var value = getFromMap(map, key);
@@ -200,7 +204,8 @@ public class PlanetilerStdLib extends PlanetilerLib {
       // list.distinct() -> the list without repeated values, keeping the first of each
       new BuiltInFunction(
         Decls.newFunction("distinct",
-          Decls.newInstanceOverload("distinct", List.of(Decls.newListType(T)), Decls.newListType(T))
+          Decls.newParameterizedInstanceOverload("distinct", List.of(Decls.newListType(T)), Decls.newListType(T),
+            List.of("T"))
         ),
         Overload.unary("distinct", list -> distinct((Lister) list))
       ),

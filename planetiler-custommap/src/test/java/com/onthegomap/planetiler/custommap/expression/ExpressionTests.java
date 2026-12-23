@@ -30,6 +30,7 @@ class ExpressionTests {
     "nullif('', '')|null|null",
     "nullif(1, 1)|null|null",
     "nullif(1, 12)|1|long",
+    "string(nullif(1, 2)) + nullif('a', 'b')|1a|string",
 
     "'123'.replace('12', 'X')|X3|string",
     "'123'.replaceRegex('1(.)', '$1')|23|string",
@@ -45,14 +46,18 @@ class ExpressionTests {
     "{'a': 2}.has('a', 1, 2)|true|boolean",
     "{'a': 2}.has('a', 3)|false|boolean",
     "{'a': 1}.has('b')|false|boolean",
+    "string({'a': 1}.has('a')) + string({1: 'x'}.has(1, 'x'))|truetrue|string",
     "int({'tags': {'wikidata': 'Q1'}}.tags.wikidata.replace('Q', ''))|1|long",
 
     "coalesce({'a': 1}.get('a'), 2)|1|long",
     "coalesce({'a': 1}.get('b'), 2)|2|long",
+    "string({'a': 1}.get('a')) + {'b': 'x'}.get('b')|1x|string",
     "{'a': 1}.getOrDefault('a', 2)|1|long",
     "{'a': 1}.getOrDefault('b', 2)|2|long",
+    "string({'a': 1}.getOrDefault('a', 2)) + {'b': 'x'}.getOrDefault('c', 'y')|1y|string",
     "{'a': 'b'}.getOrKeep('a')|b|string",
     "{'a': 'b'}.getOrKeep('c')|c|string",
+    "string({1: 2}.getOrKeep(1)) + {'a': 'b'}.getOrKeep('a')|2b|string",
 
     "max([1, 2, 3])|3|long",
     "max([1.1, 2.2, 3.3])|3.3|double",
@@ -65,6 +70,7 @@ class ExpressionTests {
     "size([1, 2, 1, 1].distinct())|2|long",
     "size([{'a': 1}, {'a': 1}, {'a': 2}].distinct())|2|long",
     "size([].distinct())|0|long",
+    "string(size([1, 1].distinct())) + ['a', 'a'].distinct().join('')|1a|string",
 
     "['b', 'a', 'c'].sort().join(';')|a;b;c|string",
     "[3, 1, 2].sort()[0]|1|long",
@@ -105,7 +111,8 @@ class ExpressionTests {
     "[].first()||null",
     "[].last()||null",
     "coalesce([].first(), 'x')|x|string",
-    "string([1, 2].first()) + ['a', 'b'].last()|1b|string",
+    "string([1, 2].first()) + ['a', 'b'].first()|1a|string",
+    "string([1, 2].last()) + ['a', 'b'].last()|2b|string",
 
     "lists.range(4).map(x, string(x)).join('')|0123|string",
     "size(lists.range(0))|0|long",
