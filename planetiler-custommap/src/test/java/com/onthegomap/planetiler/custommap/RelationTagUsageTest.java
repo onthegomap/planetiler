@@ -58,6 +58,13 @@ class RelationTagUsageTest {
     "feature.relations.filter(r, r.role == 'stop').map(s, s.tags.a) => a",
     "feature.relations.filter(r, has(r.tags.a))[0].tags.b => a b",
     "size(feature.relations.filter(r, r.tags.a == '1')) + feature.relations.size() => a",
+    "feature.relations.sortBy(r, r.tags.name).map(r, r.tags.ref) => name ref",
+    "feature.relations.first().tags.name => name",
+    "feature.relations.last().tags['name:en'] => name:en",
+    "feature.relations.reverse()[0].tags.a => a",
+    "feature.relations.slice(0, 2).map(r, r.tags.b) => b",
+    "feature.relations.filter(r, has(r.tags.a)).sortBy(r, r.tags.name).first().tags.ref => a name ref",
+    "size(feature.relations.reverse()) => ",
 
     "feature.relations.filter(r, r.tags.has('a')) => *",
     "feature.relations.map(r, r.tags.get('b')) => *",
@@ -93,6 +100,14 @@ class RelationTagUsageTest {
     "feature.relations.exists(r, r == feature.relations[0]) => *",
     "feature.relations.map(r, feature.tags.map(k, r)) => *",
     "feature.relations.filter(r, true).map(s, s) => *",
+    "feature.relations.sortBy(r, r) => *",
+    "feature.relations.sortBy(r, r.tags.name) => *",
+    "feature.relations.sort().map(r, r.tags.a) => *",
+    "feature.relations.distinct().map(r, r.tags.a) => *",
+    "feature.relations.first() => *",
+    "coalesce(feature.relations.last(), {}).tags.a => *",
+    "feature.relations.reverse() => *",
+    "feature.relations.slice(0, 1).map(r, r) => *",
   }, delimiterString = " => ", quoteCharacter = '"')
   void testPostMatchScript(String script, String neededKeys) {
     assertScriptKeeps(script, Contexts.FeaturePostMatch.description(Contexts.emptyRoot(), true), neededKeys);

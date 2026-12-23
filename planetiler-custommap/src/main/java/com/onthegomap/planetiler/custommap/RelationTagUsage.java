@@ -22,7 +22,10 @@ import org.projectnessie.cel.parser.Parser;
  */
 final class RelationTagUsage {
 
-  private static final Set<String> LOOP_MACROS = Set.of("all", "exists", "exists_one", "filter", "map");
+  private static final Set<String> LOOP_MACROS = Set.of("all", "exists", "exists_one", "filter", "map", "sortBy");
+  // Functions that can keep some tags of a relation without needing the full set of tags (sort/distinct need all)
+  private static final Set<String> PICK_RELATIONS = Set.of("filter", "sortBy", "reverse", "slice");
+  private static final Set<String> PICK_RELATION = Set.of("first", "last");
   private final Set<String> keys = new HashSet<>();
   private final Set<String> relationVariables = new HashSet<>();
   private boolean allKeys = false;
@@ -114,9 +117,9 @@ final class RelationTagUsage {
   }
 
   private enum Kind {
-    // feature.relations or a filtered copy of it
+    // feature.relations, or some of them like feature.relations.filter(...)
     RELATIONS,
-    // a loop variable over relations or relations[i]
+    // a loop variable over relations, relations[i] or relations.first()
     RELATION,
     // x.tags for anything except feature.tags: relation.tags, r.tags, feature.relations[0].tags, ...
     TAGS,
@@ -137,16 +140,21 @@ final class RelationTagUsage {
       };
     } else if (expr.hasCallExpr()) {
       var call = expr.getCallExpr();
-      if (call.getFunction().equals("filter") && kindOf(call.getTarget()) == Kind.RELATIONS) {
-        return Kind.RELATIONS;
-      } else if (call.getFunction().equals(Operator.Index.id) && kindOf(call.getArgs(0)) == Kind.RELATIONS) {
+      String function = call.getFunction();
+      if (call.hasTarget() && kindOf(call.getTarget()) == Kind.RELATIONS) {
+        if (PICK_RELATIONS.contains(function)) {
+          return Kind.RELATIONS;
+        } else if (PICK_RELATION.contains(function)) {
+          return Kind.RELATION;
+        }
+      } else if (function.equals(Operator.Index.id) && kindOf(call.getArgs(0)) == Kind.RELATIONS) {
         return Kind.RELATION;
       }
     }
     return Kind.OTHER;
   }
 
-  // x.field, relations.map(r, ...), relations.size(), size(relations), relations[i] or tags["key"]
+  // x.field, relations.map(r, ...), relations.first(), relations.size(), size(relations), relations[i] or tags["key"]
   private static boolean readsPartOf(Kind kind, Expr expr, Expr parent) {
     if (parent == null) {
       return false;
@@ -156,7 +164,8 @@ final class RelationTagUsage {
     var call = parent.getCallExpr();
     String function = call.getFunction();
     if (call.getTarget() == expr) {
-      return kind == Kind.RELATIONS && (function.equals("size") || LOOP_MACROS.contains(function));
+      return kind == Kind.RELATIONS && (function.equals("size") || LOOP_MACROS.contains(function) ||
+        PICK_RELATIONS.contains(function) || PICK_RELATION.contains(function));
     } else if (call.getArgsCount() == 0 || call.getArgs(0) != expr) {
       return false;
     }
