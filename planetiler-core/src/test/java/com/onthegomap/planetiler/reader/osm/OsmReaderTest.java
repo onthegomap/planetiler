@@ -719,6 +719,45 @@ class OsmReaderTest {
   }
 
   @Test
+  void testRelationWithSeveralInfos() {
+    record RouteInfo(long id) implements OsmRelationInfo {}
+    record NetworkInfo(long id) implements OsmRelationInfo {}
+    OsmReader reader = new OsmReader("osm", () -> osmSource, nodeMap, multipolygons, new Profile.NullProfile() {
+      @Override
+      public List<OsmRelationInfo> preprocessOsmRelation(OsmElement.Relation relation) {
+        return List.of(new RouteInfo(relation.id()), new NetworkInfo(relation.id()));
+      }
+    }, stats);
+    var node1 = new OsmElement.Node(1, 0, 0);
+    var node2 = node(2, 0.75, 0.75);
+    var way = new OsmElement.Way(3);
+    way.nodes().add(node1.id(), node2.id());
+    var relation = new OsmElement.Relation(4);
+    relation.members().add(new OsmElement.Relation.Member(OsmElement.Type.WAY, 3, "way"));
+    relation.members().add(new OsmElement.Relation.Member(OsmElement.Type.NODE, 2, "node"));
+    var parent = new OsmElement.Relation(5);
+    parent.members().add(new OsmElement.Relation.Member(OsmElement.Type.RELATION, 4, "child"));
+
+    processPass1Block(reader, List.of(node1, node2, way, relation, parent));
+    var nodeCache = reader.newNodeLocationProvider();
+    var nodeFeature = reader.processNodePass2(node2);
+    var wayFeature = reader.processWayPass2(way, nodeCache);
+
+    assertEquals(List.of(new OsmReader.RelationMember<>("node", new RouteInfo(4))),
+      nodeFeature.relationInfo(RouteInfo.class));
+    assertEquals(List.of(new OsmReader.RelationMember<>("node", new NetworkInfo(4))),
+      nodeFeature.relationInfo(NetworkInfo.class));
+    assertEquals(List.of(
+      new OsmReader.RelationMember<>("way", new RouteInfo(4)),
+      new OsmReader.RelationMember<>("child", new RouteInfo(5), List.of(4L))
+    ), wayFeature.relationInfo(RouteInfo.class, true));
+    assertEquals(List.of(
+      new OsmReader.RelationMember<>("way", new NetworkInfo(4)),
+      new OsmReader.RelationMember<>("child", new NetworkInfo(5), List.of(4L))
+    ), wayFeature.relationInfo(NetworkInfo.class, true));
+  }
+
+  @Test
   void testNodeOrWayRelationInRelationDoesntTriggerWay() {
     record TestRelInfo(long id, String name) implements OsmRelationInfo {}
     OsmReader reader = new OsmReader("osm", () -> osmSource, nodeMap, multipolygons, new Profile.NullProfile() {

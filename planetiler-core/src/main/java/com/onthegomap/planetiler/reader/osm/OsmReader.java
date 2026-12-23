@@ -82,7 +82,7 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
   // for routes (750k rels 40m ways) and boundaries (650k rels, 8m ways)
   // need to store route info to use later when processing ways
   // <~500mb
-  private LongObjectHashMap<OsmRelationInfo> relationInfo = Hppc.newLongObjectHashMap();
+  private LongObjectHashMap<List<OsmRelationInfo>> relationInfo = Hppc.newLongObjectHashMap();
   // Pass 1 can process relations from several threads, which append to these in a different order every run, so
   // order values by relation ID (not role, since role IDs are also assigned in a different order each time planetiler
   // runs) to keep output deterministic between runs
@@ -231,11 +231,15 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
               try {
                 List<OsmRelationInfo> infos = profile.preprocessOsmRelation(relation);
                 if (infos != null && !infos.isEmpty()) {
+                  // freeze if mutable
+                  infos = List.copyOf(infos);
+                  long infosBytes = MemoryEstimator.estimateObjectArraySize(infos.size());
+                  for (OsmRelationInfo info : infos) {
+                    infosBytes += info.estimateMemoryUsageBytes();
+                  }
+                  relationInfoSizes.addAndGet(infosBytes);
                   synchronized (relationLock) {
-                    for (OsmRelationInfo info : infos) {
-                      relationInfo.put(relation.id(), info);
-                      relationInfoSizes.addAndGet(info.estimateMemoryUsageBytes());
-                    }
+                    relationInfo.put(relation.id(), infos);
                     for (var member : relation.members()) {
                       var type = member.type();
                       if (type == OsmElement.Type.NODE) {
@@ -570,10 +574,7 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
         long encoded = relationIds.get(r);
         // encoded ID uses the upper few bits of the long to encode the role
         RelationMembership parsed = decodeRelationMembership(encoded);
-        OsmRelationInfo rel = relationInfo.get(parsed.relationId);
-        if (rel != null) {
-          rels.add(new RelationMember<>(parsed.role, rel, List.of()));
-        }
+        addRelationMembers(rels, parsed, List.of());
         LongArrayList parentRelations = relationToParentRelations.get(parsed.relationId);
         if (parentRelations.isEmpty()) {
           continue;
@@ -596,15 +597,22 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
     }
     LongArrayList parentRelations = relationToParentRelations.get(parsed.relationId);
     List<RelationMember<OsmRelationInfo>> rels = new ArrayList<>(parentRelations.size());
-    OsmRelationInfo relation = relationInfo.get(parsed.relationId);
-    if (relation != null) {
-      rels.add(new RelationMember<>(parsed.role, relation, parentRelationPath));
-    }
+    addRelationMembers(rels, parsed, parentRelationPath);
     for (int p = 0; p < parentRelations.size(); p++) {
       rels.addAll(getRelationInfosForRelationId(parentRelations.get(p), visited,
         Stream.concat(parentRelationPath.stream(), Stream.of(parsed.relationId)).toList()));
     }
     return rels;
+  }
+
+  private void addRelationMembers(List<RelationMember<OsmRelationInfo>> rels, RelationMembership membership,
+    List<Long> parentRelationPath) {
+    var infos = relationInfo.get(membership.relationId);
+    if (infos != null) {
+      for (var info : infos) {
+        rels.add(new RelationMember<>(membership.role, info, parentRelationPath));
+      }
+    }
   }
 
   @Override
