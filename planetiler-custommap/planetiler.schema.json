@@ -621,6 +621,10 @@
         },
         "__not__": {
           "$ref": "#/$defs/boolean_expression"
+        },
+        "__in_relation__": {
+          "description": "Matches OSM elements that are members of a relation matching this expression. Every entry of a map inside it must match, `role` matches the element's role in the relation and other keys match the relation's tags.",
+          "$ref": "#/$defs/boolean_expression"
         }
       },
       "additionalProperties": {

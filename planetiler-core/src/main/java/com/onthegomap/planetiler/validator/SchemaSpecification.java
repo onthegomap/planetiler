@@ -40,12 +40,51 @@ public record SchemaSpecification(List<Example> examples) {
     }
   }
 
-  /** Description of an input feature from a source that the schema will process. */
+  /**
+   * Description of an input feature from a source that the schema will process.
+   *
+   * @param relations OSM relations that the feature is a member of
+   */
   public record InputFeature(
     String source,
     String geometry,
+    Map<String, String> tags,
+    List<InputRelation> relations
+  ) {
+
+    /** Creates an input feature that is not a member of any relation. */
+    public InputFeature(String source, String geometry, Map<String, String> tags) {
+      this(source, geometry, tags, List.of());
+    }
+
+    @Override
+    public Map<String, String> tags() {
+      return tags == null ? Map.of() : tags;
+    }
+
+    @Override
+    public List<InputRelation> relations() {
+      return relations == null ? List.of() : relations;
+    }
+  }
+
+  /**
+   * Description of an OSM relation that an input feature is a member of.
+   *
+   * @param id   the relation ID, defaults to its position in the list starting at 1
+   * @param role the input feature's role in the relation, defaults to ""
+   * @param tags the relation's tags
+   */
+  public record InputRelation(
+    Long id,
+    String role,
     Map<String, String> tags
   ) {
+
+    @Override
+    public String role() {
+      return role == null ? "" : role;
+    }
 
     @Override
     public Map<String, String> tags() {

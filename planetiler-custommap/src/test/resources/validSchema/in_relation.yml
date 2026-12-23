@@ -1,0 +1,32 @@
+schema_name: In Relation Test Schema
+attribution: <a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap contributors</a>
+sources:
+  osm:
+    type: osm
+    url: geofabrik:monaco
+layers:
+- id: bus_routes
+  features:
+  - source: osm
+    geometry: line
+    min_zoom: 14
+    include_when:
+      __in_relation__:
+        type: route
+        route: bus
+    attributes:
+    - key: refs
+      value: '${ feature.relations.map(r, has(r.tags.ref), r.tags.ref).join(";") }'
+- id: bus_stops
+  features:
+  - source: osm
+    geometry: point
+    min_zoom: 14
+    include_when:
+      __in_relation__:
+        route: bus
+        role: [stop, stop_entry_only, stop_exit_only]
+    attributes:
+    - key: name
+    - key: refs
+      value: '${ feature.relations.map(r, has(r.tags.ref), r.tags.ref).join(";") }'

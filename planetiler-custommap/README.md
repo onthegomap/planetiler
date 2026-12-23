@@ -605,6 +605,10 @@ Additional variables, on top of the process feature context:
 
 - `match_key` - string tag that triggered a match to include the feature in this layer
 - `match_value` - the tag value associated with that key
+- `feature.relations` - list of the OSM relations the feature is a member of that match a
+  [`__in_relation__`](#relation-membership) filter in its `include_when`, ordered by relation ID. Each item has `id`,
+  `role` (the feature's role in that relation) and `tags` (map with key/value tags from the relation). A config that
+  uses it on a feature without `__in_relation__` in its `include_when` fails to load.
 
 ##### 4. Configure Attribute Context
 
@@ -622,6 +626,17 @@ For example:
 value: '${ match_value.lowerAscii() }'
 ```
 
+##### 5. Relation Context
+
+Context available in [inline scripts](#inline-script-expression) inside an [`__in_relation__`](#relation-membership)
+filter.
+
+Additional variables, on top of the root context:
+
+- `relation.tags` - map with key/value tags from the relation
+- `relation.id` - numeric ID of the relation
+- `relation.role` - role of the element in the relation
+
 #### Built-In Functions
 
 Inline scripts can use
@@ -633,6 +648,20 @@ in [PlanetilerStdLib](src/main/java/com/onthegomap/planetiler/custommap/expressi
 - `nullif(arg1, arg2)` returns null if arg1 is the same as arg2, otherwise arg1
 - `min(list<number>)` returns the minimum value from a list
 - `max(list<number>)` returns the maximum value from a list
+- `list.distinct()` returns the list without repeated values, keeping the first of each
+- `list.sort()` returns the list in ascending order: numbers by value, where integers and decimals can be mixed,
+  strings by character code, so `"B"` comes before `"a"`, and `false` before `true`. It fails when two elements cannot
+  be compared, such as a number and a string, or a null.
+- `list.sortBy(x, key)` returns the list in ascending order of `key`, an expression computed for each element `x`, for
+  example `list.sortBy(x, size(x))`. Keys are compared as `list.sort()` compares elements, and elements with equal keys
+  keep their order.
+- `list.reverse()` returns the list in reverse order
+- `list.flatten()` returns the list with each nested list replaced by its elements, one level deep
+- `list.flatten(depth)` does the same for `depth` levels of nesting
+- `list.slice(start, end)` returns the elements from index `start` up to, but not including, index `end`
+- `list.first()` returns the first element, or null if the list is empty
+- `list.last()` returns the last element, or null if the list is empty
+- `lists.range(n)` returns the list of integers from 0 to `n - 1`
 - map extensions:
   - `<map>.has(key)` returns true if the map contains a key
   - `<map>.has(key, value)` returns true if the map contains a key and the value for that key is value
@@ -768,6 +797,51 @@ __all__:
     capital: [yes, "4"]
 ```
 
+### Relation Membership
+
+Use the `__in_relation__` keyword to match OSM nodes and ways that are members of a relation. Its value is a boolean
+expression on that relation, with two differences from other boolean expressions:
+
+- Every entry of a map inside `__in_relation__` must match, like `__all__`. Use a list of values or `__any__` for
+  alternatives.
+- `role` matches the element's role in the relation (`""` for no role). Every other key matches a tag of the relation.
+
+`__in_relation__` combines with tag filters through `__all__`, `__any__` and `__not__` like any other boolean expression,
+and works in `include_when` and `exclude_when` of features and attributes, and in `min_zoom` overrides. It only matches
+relations the element is a direct member of, not relations that contain those relations.
+Untagged nodes are only processed with `process_untagged_osm_nodes: true`, so set it to match untagged member nodes,
+for example the `via` node of turn restrictions.
+
+A feature still produces at most one output feature per input element, even when the element is a member of several
+matching relations. Use `feature.relations` in the [post-match context](#3-post-match-context) to get data from
+those relations, for example:
+
+```yaml
+# railway tracks, and any other way that is part of a train route, with the names of the routes it is part of
+source: osm
+geometry: line
+include_when:
+  __any__:
+    railway: rail
+    __in_relation__:
+      type: route
+      route: train
+      role: [ "", main ]
+attributes:
+  - key: route_names
+    value: '${ feature.relations.map(r, has(r.tags.name), r.tags.name).join(";") }'
+```
+
+Reading a tag that a relation doesn't have is an error that drops the whole feature, so skip those relations with
+`has(r.tags.<key>)` as in the example above.
+
+```yaml
+# bus stops and train platforms (role and route must come from the same relation)
+__any__:
+  - __in_relation__: { route: bus, role: stop }
+  - __in_relation__: { route: train, role: platform }
+```
+
 ### Inline Boolean Expression Script
 
 You can also specify boolean logic with an [inline script](#inline-script-expression) that evaluates to `true`
@@ -823,6 +897,8 @@ docker run -v "$(pwd)/data":/data ghcr.io/onthegomap/planetiler:latest verify /d
   - `geometry` - Geometry type of the input feature, one of `point` `line` `polygon` or
     a [WKT](https://en.wikipedia.org/wiki/Well-known_text_representation_of_geometry) encoding of a specific geometry.
   - `tags` - Key/value attributes on the source feature.
+  - `relations` - OSM relations the input feature is a member of, each with optional `id` (defaults to its position in
+    the list starting at 1), `role` (defaults to `""`) and `tags`.
 - `output` - The output vector tile feature(s) this map to, or `[]` for no features. Allowed attributes:
   - `layer` - Vector tile layer of the expected output feature.
   - `geometry` - Geometry type of the expected output feature.

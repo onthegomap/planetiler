@@ -2,11 +2,17 @@ package com.onthegomap.planetiler.custommap;
 
 import static com.onthegomap.planetiler.expression.Expression.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.onthegomap.planetiler.custommap.expression.BooleanExpressionScript;
+import com.onthegomap.planetiler.custommap.expression.ParseException;
 import com.onthegomap.planetiler.expression.Expression;
 import com.onthegomap.planetiler.util.YAML;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class BooleanExpressionParserTest {
   private static final TagValueProducer TVP = new TagValueProducer(Map.of());
@@ -271,5 +277,92 @@ class BooleanExpressionParserTest {
         )
       )
     );
+  }
+
+  @Test
+  void testInRelation() {
+    assertParse("""
+      __any__:
+        a: b
+        __in_relation__:
+          route: train
+          role: [stop, ""]
+          __not__:
+            disused: yes
+            abandoned: yes
+          __any__:
+            - network: x
+            - { operator: y, ref: z }
+      """,
+      or(
+        matchAny("a", "b"),
+        InRelation.of(and(
+          matchAny("route", "train"),
+          matchAny("role", "stop", ""),
+          not(and(matchAny("disused", "yes"), matchAny("abandoned", "yes"))),
+          or(matchAny("network", "x"), and(matchAny("operator", "y"), matchAny("ref", "z")))
+        ))
+      )
+    );
+  }
+
+  @Test
+  void testInRelationRelationTestIgnoresRole() {
+    var inRelation = InRelation.of(and(
+      matchAny("route", "bus"),
+      matchAny("role", "stop"),
+      not(matchAny("role", "platform"))
+    ));
+    assertEquals(matchAny("route", "bus"), inRelation.relationTest());
+
+    var environment = Contexts.ProcessRelation.description(Contexts.emptyRoot());
+    var readsId = BooleanExpressionScript.script("relation.id == 1", environment);
+    var readsRole = BooleanExpressionScript.script("relation.role == 'stop'", environment);
+    assertEquals(readsId, InRelation.of(and(readsId, readsRole)).relationTest());
+    assertEquals(readsId, InRelation.of(and(readsId, not(readsRole))).relationTest());
+  }
+
+  @Test
+  void testInRelationRegistersFilter() {
+    var root = Contexts.emptyRoot();
+    var expression = BooleanExpressionParser.parse(YAML.load("""
+      __in_relation__:
+        route: bus
+      """, Object.class), TVP, Contexts.ProcessFeature.description(root));
+    assertEquals(List.of(expression.simplify()), root.inRelationFilters());
+  }
+
+  @Test
+  void testInRelationCannotBeNested() {
+    Object expression = YAML.load("""
+      __in_relation__:
+        __in_relation__:
+          route: train
+      """, Object.class);
+    assertThrows(ParseException.class,
+      () -> BooleanExpressionParser.parse(expression, TVP, TestContexts.ROOT_CONTEXT));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+    "{}",
+    "{ role: stop }",
+    "'${ relation.role == \"stop\" }'",
+  })
+  void testInRelationMustTestRelation(String filter) {
+    Object expression = YAML.load("__in_relation__: " + filter, Object.class);
+    assertThrows(ParseException.class,
+      () -> BooleanExpressionParser.parse(expression, TVP, TestContexts.ROOT_CONTEXT));
+  }
+
+  @Test
+  void testInRelationAnyRelation() {
+    var root = Contexts.emptyRoot();
+    BooleanExpressionParser.parse(YAML.load("""
+      __in_relation__:
+        type: __any__
+        role: stop
+      """, Object.class), TVP, Contexts.ProcessFeature.description(root));
+    assertEquals(matchField("type"), root.inRelationFilters().getFirst().relationTest());
   }
 }

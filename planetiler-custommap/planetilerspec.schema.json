@@ -42,6 +42,27 @@
                     "type": "null"
                   }
                 ]
+              },
+              "relations": {
+                "description": "OSM relations the input feature is a member of",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "description": "ID of the relation, defaults to its position in the list starting at 1",
+                      "type": "integer"
+                    },
+                    "role": {
+                      "description": "Role of the input feature in the relation, defaults to an empty string",
+                      "type": "string"
+                    },
+                    "tags": {
+                      "description": "Key/value attributes on the relation",
+                      "type": "object"
+                    }
+                  }
+                }
               }
             }
           },

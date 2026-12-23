@@ -1867,6 +1867,47 @@ class PlanetilerTests {
   }
 
   @Test
+  void testOsmPointInRelation() throws Exception {
+    record TestRelationInfo(long id, String name) implements OsmRelationInfo {}
+    var results = runWithOsmElements(
+      Map.of("threads", "1"),
+      List.of(
+        with(new OsmElement.Node(1, 0, 0), node -> node.setTag("attr", "value1")),
+        with(new OsmElement.Node(2, GeoUtils.getWorldLat(0.25), GeoUtils.getWorldLon(0.25)),
+          node -> node.setTag("attr", "value2")),
+        with(new OsmElement.Relation(3), rel -> {
+          rel.setTag("name", "relation name");
+          rel.members().add(new OsmElement.Relation.Member(OsmElement.Type.NODE, 2, "stop"));
+        })
+      ),
+      relation -> List.of(new TestRelationInfo(relation.id(), relation.getString("name"))),
+      (in, features) -> {
+        var firstRelation = in.relationInfo(TestRelationInfo.class).stream().findFirst();
+        if (in.isPoint()) {
+          features.point("layer")
+            .setZoomRange(0, 0)
+            .inheritAttrFromSource("attr")
+            .setAttr("relname", firstRelation.map(d -> d.relation().name).orElse(null))
+            .setAttr("relrole", firstRelation.map(OsmReader.RelationMember::role).orElse(null));
+        }
+      }
+    );
+
+    assertSubmap(sortListValues(Map.of(
+      TileCoord.ofXYZ(0, 0, 0), List.of(
+        feature(newPoint(128, 128), Map.of(
+          "attr", "value1"
+        )),
+        feature(newPoint(64, 64), Map.of(
+          "attr", "value2",
+          "relname", "relation name",
+          "relrole", "stop"
+        ))
+      )
+    )), sortListValues(results.tiles));
+  }
+
+  @Test
   void testOsmRelationInfoOrderDoesNotDependOnRelationProcessingOrder() throws Exception {
     // Pass 1 processes relations from several threads when the node map supports parallel writes, so the order it sees
     // them in changes from run to run. Processing them out of order from a single thread reproduces that reliably.

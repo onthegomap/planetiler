@@ -177,6 +177,31 @@ public interface Expression extends Simplifiable<Expression> {
     }
   }
 
+  /**
+   * Returns a copy of this expression where every nested expression matching {@code unknown} is replaced with
+   * {@link #TRUE} or {@link #FALSE}, whichever lets this expression match.
+   * <p>
+   * The result matches every input that this expression matches for some value of the unknown parts, for example to
+   * filter inputs before all the information this expression needs is available.
+   */
+  default Expression ignore(Predicate<Expression> unknown) {
+    return ignore(this, unknown, true);
+  }
+
+  private static Expression ignore(Expression expression, Predicate<Expression> unknown,
+    boolean positive) {
+    if (unknown.test(expression)) {
+      return positive ? TRUE : FALSE;
+    }
+    return switch (expression) {
+      case Not(var child) -> not(ignore(child, unknown, !positive));
+      case Or(var children) -> or(children.stream().map(child -> ignore(child, unknown, positive)).toList());
+      case And(var children) ->
+        and(children.stream().map(child -> ignore(child, unknown, positive)).toList());
+      default -> expression;
+    };
+  }
+
   /** Calls {@code fn} for every expression within the current one. */
   default void visit(Consumer<Expression> fn) {
     fn.accept(this);
@@ -254,8 +279,14 @@ public interface Expression extends Simplifiable<Expression> {
     throw new UnsupportedOperationException();
   }
 
+  /**
+   * Marker for expressions whose result depends on nothing but the input element's tags, so an element without any of
+   * the tags they test always gets the same result.
+   */
+  interface DependsOnlyOnTags {}
+
   /** A constant boolean value. */
-  record Constant(boolean value, @Override String generateJavaCode) implements Expression {
+  record Constant(boolean value, @Override String generateJavaCode) implements Expression, DependsOnlyOnTags {
     @Override
     public String toString() {
       return generateJavaCode;
@@ -404,7 +435,7 @@ public interface Expression extends Simplifiable<Expression> {
     Pattern pattern,
     boolean matchWhenMissing,
     TypedGetter valueGetter
-  ) implements Expression {
+  ) implements Expression, DependsOnlyOnTags {
 
     static MatchAny from(String field, TypedGetter valueGetter, List<?> values) {
       List<String> exactMatches = new ArrayList<>();
@@ -575,7 +606,7 @@ public interface Expression extends Simplifiable<Expression> {
   }
 
   /** Evaluates to true if an input element contains any value for {@code field} tag. */
-  record MatchField(String field) implements Expression {
+  record MatchField(String field) implements Expression, DependsOnlyOnTags {
 
     @Override
     public String generateJavaCode() {

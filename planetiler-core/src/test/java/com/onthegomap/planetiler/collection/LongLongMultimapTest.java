@@ -214,6 +214,15 @@ abstract class LongLongMultimapTest {
     }
 
     @Test
+    void readsValuesInMaskOrder() {
+      var a = LongLongMultimap.newAppendableMultimap(MASK);
+      for (long ordered : new long[]{5, 3, 1, 4, 2}) {
+        a.put(1, value(ordered, 1));
+      }
+      assertEquals(LongArrayList.from(1, 2, 3, 4, 5), masked(a.get(1)));
+    }
+
+    @Test
     void equalOrderedBitsKeepWriteOrder() {
       var a = LongLongMultimap.newAppendableMultimap(MASK);
       var b = LongLongMultimap.newAppendableMultimap(MASK);

@@ -1088,7 +1088,6 @@ examples:
   input:
     source: osm
     geometry: line
-    # TODO from relation
     tags:
       boundary: administrative
       admin_level: '2'
@@ -1107,7 +1106,6 @@ examples:
   input:
     source: osm
     geometry: line
-    # TODO from relation
     tags:
       boundary: administrative
       admin_level: '2'
@@ -1126,7 +1124,6 @@ examples:
   input:
     source: osm
     geometry: line
-    # TODO from relation
     tags:
       boundary: administrative
       admin_level: 4
@@ -1140,7 +1137,102 @@ examples:
       admin_level: 4
       disputed: false
 
-# TODO take min admin level
+- name: 'state boundary from relation'
+  input:
+    source: osm
+    geometry: line
+    relations:
+    - role: outer
+      tags:
+        type: boundary
+        boundary: administrative
+        admin_level: 4
+  output:
+    layer: boundaries
+    geometry: line
+    min_zoom: 7
+    min_size: 0
+    tags:
+      maritime: false
+      admin_level: 4
+      disputed: false
+
+- name: 'boundary shared by a country and a state takes the lowest admin level'
+  input:
+    source: osm
+    geometry: line
+    relations:
+    - role: outer
+      tags:
+        type: boundary
+        boundary: administrative
+        admin_level: 4
+    - role: outer
+      tags:
+        type: boundary
+        boundary: administrative
+        admin_level: 2
+  output:
+    layer: boundaries
+    geometry: line
+    min_zoom: 0
+    min_size: 0
+    tags:
+      maritime: false
+      admin_level: 2
+      disputed: false
+
+- name: 'county boundary relation'
+  input:
+    source: osm
+    geometry: line
+    relations:
+    - role: outer
+      tags:
+        type: boundary
+        boundary: administrative
+        admin_level: 6
+  output: [ ]
+
+- name: 'disputed from relation'
+  input:
+    source: osm
+    geometry: line
+    relations:
+    - tags:
+        type: boundary
+        boundary: administrative
+        admin_level: 2
+    - tags:
+        type: boundary
+        boundary: disputed
+  output:
+    layer: boundaries
+    geometry: line
+    min_zoom: 0
+    tags:
+      admin_level: 2
+      disputed: true
+
+- name: 'disputed relation below admin level 4 does not make a boundary disputed'
+  input:
+    source: osm
+    geometry: line
+    relations:
+    - tags:
+        type: boundary
+        boundary: administrative
+        admin_level: 4
+    - tags:
+        type: boundary
+        boundary: disputed
+        admin_level: 6
+  output:
+    layer: boundaries
+    geometry: line
+    tags:
+      admin_level: 4
+      disputed: false
 
 - name: 'hamlet'
   input:

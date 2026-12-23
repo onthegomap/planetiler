@@ -35,12 +35,17 @@ public class BooleanExpressionParser<T extends ScriptContext> {
     Pattern.compile("^\\s*__all__\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
   private static final Predicate<String> IS_NOT =
     Pattern.compile("^\\s*__not__\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
+  private static final Predicate<String> IS_IN_RELATION =
+    Pattern.compile("^\\s*__in_relation__\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
   private final TagValueProducer tagValueProducer;
   private final ScriptEnvironment<T> context;
+  private final Function<List<Expression>, Expression> mapHandler;
 
-  private BooleanExpressionParser(TagValueProducer tagValueProducer, ScriptEnvironment<T> context) {
+  private BooleanExpressionParser(TagValueProducer tagValueProducer, ScriptEnvironment<T> context,
+    Function<List<Expression>, Expression> mapHandler) {
     this.tagValueProducer = tagValueProducer;
     this.context = context;
+    this.mapHandler = mapHandler;
   }
 
   /**
@@ -53,7 +58,7 @@ public class BooleanExpressionParser<T extends ScriptContext> {
    */
   public static <T extends ScriptContext> Expression parse(Object object, TagValueProducer tagValueProducer,
     ScriptEnvironment<T> context) {
-    return new BooleanExpressionParser<>(tagValueProducer, context).parse(object);
+    return new BooleanExpressionParser<>(tagValueProducer, context, Expression::or).parse(object);
   }
 
   private static boolean isListOrMap(Object object) {
@@ -76,7 +81,7 @@ public class BooleanExpressionParser<T extends ScriptContext> {
   }
 
   private Expression parse(Object object) {
-    return parse(object, Expression::or);
+    return parse(object, object instanceof Map<?, ?> ? mapHandler : Expression::or);
   }
 
   private Expression parse(Object object, Function<List<Expression>, Expression> collector) {
@@ -102,6 +107,22 @@ public class BooleanExpressionParser<T extends ScriptContext> {
       .toList());
   }
 
+  private InRelation inRelation(Object value) {
+    if (context.clazz() == Contexts.ProcessRelation.class) {
+      throw new ParseException("__in_relation__ cannot be nested inside another __in_relation__: " + value);
+    }
+    var relationParser = new BooleanExpressionParser<>(TagValueProducer.EMPTY,
+      Contexts.ProcessRelation.description(context.root()), Expression::and);
+    var result = InRelation.of(relationParser.parse(value));
+    // Pass 1 would keep every relation with all of its tags until pass 2, so make users ask for that explicitly.
+    if (Expression.TRUE.equals(result.relationTest())) {
+      throw new ParseException(
+        "__in_relation__ must test relation tags or ID, use type: __any__ to match any relation: " + value);
+    }
+    context.root().addInRelationFilter(result);
+    return result;
+  }
+
   private Expression tagCriterionToExpression(String key, Object value) {
     if (IS_ANY.test(key) && isListOrMap(value)) {
       // __any__ ors together its children
@@ -112,6 +133,8 @@ public class BooleanExpressionParser<T extends ScriptContext> {
     } else if (IS_NOT.test(key)) {
       // __not__ negates its children
       return not(parse(value));
+    } else if (IS_IN_RELATION.test(key)) {
+      return inRelation(value);
     } else {
       //If only a key is provided, with no value, match any object tagged with that key.
       boolean isAny = value == null || IS_ANY.test(value.toString()) ||

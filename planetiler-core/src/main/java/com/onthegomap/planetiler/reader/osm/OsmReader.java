@@ -88,12 +88,14 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
   // runs) to keep output deterministic between runs
   // ~800mb, ~1.6GB when sorting
   private LongLongMultimap.Appendable wayToRelations = LongLongMultimap.newAppendableMultimap(NOT_ROLE_MASK);
+  // ~16-32mb for OMT on the planet, mostly admin_centre / label nodes of boundaries
+  private LongLongMultimap.Appendable nodeToRelations = LongLongMultimap.newAppendableMultimap(NOT_ROLE_MASK);
 
   // ~20mb or ~40mb while sorting
   private LongLongMultimap.Appendable relationToParentRelations =
     LongLongMultimap.newAppendableMultimap(NOT_ROLE_MASK);
 
-  private final Object wayToRelationsLock = new Object();
+  private final Object relationLock = new Object();
   // for multipolygons need to store way info (20m ways, 800m nodes) to use when processing relations (4.5m)
   // ~300mb
   private Roaring64Bitmap waysInMultipolygon = new Roaring64Bitmap();
@@ -229,15 +231,16 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
               try {
                 List<OsmRelationInfo> infos = profile.preprocessOsmRelation(relation);
                 if (infos != null && !infos.isEmpty()) {
-                  synchronized (wayToRelationsLock) {
+                  synchronized (relationLock) {
                     for (OsmRelationInfo info : infos) {
                       relationInfo.put(relation.id(), info);
                       relationInfoSizes.addAndGet(info.estimateMemoryUsageBytes());
                     }
                     for (var member : relation.members()) {
                       var type = member.type();
-                      // TODO handle nodes in relations
-                      if (type == OsmElement.Type.WAY) {
+                      if (type == OsmElement.Type.NODE) {
+                        nodeToRelations.put(member.ref(), encodeRelationMembership(member.role(), relation.id()));
+                      } else if (type == OsmElement.Type.WAY) {
                         wayToRelations.put(member.ref(), encodeRelationMembership(member.role(), relation.id()));
                       } else if (type == OsmElement.Type.RELATION) {
                         relationToParentRelations.put(member.ref(),
@@ -505,7 +508,7 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
 
   SourceFeature processNodePass2(OsmElement.Node node) {
     // nodes are simple because they already contain their location
-    return new NodeSourceFeature(node);
+    return new NodeSourceFeature(node, getRelationMemberships(nodeToRelations.get(node.id())));
   }
 
   /**
@@ -610,6 +613,7 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
     size += waysInMultipolygon == null ? 0 : waysInMultipolygon.serializedSizeInBytes();
     // multipolygonWayGeometries is reported separately
     size += estimateSize(wayToRelations);
+    size += estimateSize(nodeToRelations);
     size += estimateSize(relationToParentRelations);
     size += estimateSize(relationInfo);
     size += estimateSize(roleIdsReverse);
@@ -627,6 +631,7 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
       multipolygonWayGeometries = null;
     }
     wayToRelations = null;
+    nodeToRelations = null;
     relationToParentRelations = null;
     waysInMultipolygon = null;
     relationInfo = null;
@@ -767,8 +772,8 @@ public class OsmReader implements Closeable, MemoryEstimator.HasEstimate {
 
     private final long encodedLocation;
 
-    NodeSourceFeature(OsmElement.Node node) {
-      super(node, true, false, false, null);
+    NodeSourceFeature(OsmElement.Node node, List<RelationMember<OsmRelationInfo>> relationInfo) {
+      super(node, true, false, false, relationInfo);
       this.encodedLocation = node.encodedLocation();
     }
 

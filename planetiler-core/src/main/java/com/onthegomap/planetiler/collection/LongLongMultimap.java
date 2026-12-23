@@ -247,13 +247,13 @@ public interface LongLongMultimap extends MemoryEstimator.HasEstimate, DiskBacke
       if (index < 0) {
         return EMPTY_LIST;
       }
-      LongArrayList result = new LongArrayList();
-      // binary search might drop us in the middle of repeated values, so look forwards...
-      for (int i = index; i < size && keys.get(i) == key; i++) {
-        result.add(values.get(i));
+      // Binary search might land in the middle of repeated keys, so go back to the first one to return the values in
+      // the order they are stored.
+      while (index > 0 && keys.get(index - 1) == key) {
+        index--;
       }
-      // ... and backwards to get all the matches
-      for (int i = index - 1; i >= 0 && keys.get(i) == key; i--) {
+      LongArrayList result = new LongArrayList();
+      for (int i = index; i < size && keys.get(i) == key; i++) {
         result.add(values.get(i));
       }
       return result;

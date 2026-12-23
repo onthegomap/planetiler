@@ -11,12 +11,15 @@ import com.onthegomap.planetiler.TestUtils;
 import com.onthegomap.planetiler.config.Arguments;
 import com.onthegomap.planetiler.config.PlanetilerConfig;
 import com.onthegomap.planetiler.reader.SourceFeature;
+import com.onthegomap.planetiler.reader.osm.OsmElement;
+import com.onthegomap.planetiler.reader.osm.OsmRelationInfo;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicNode;
@@ -230,6 +233,61 @@ class BaseSchemaValidatorTest {
     return TestUtils.validateProfile(waterSchema, goodSpecString);
   }
 
+  @Test
+  void testExampleInputInRelations() {
+    record Route(@Override long id, String ref) implements OsmRelationInfo {}
+    Profile routeStops = new Profile() {
+      @Override
+      public List<OsmRelationInfo> preprocessOsmRelation(OsmElement.Relation relation) {
+        return relation.hasTag("route", "bus") ? List.of(new Route(relation.id(), relation.getString("ref"))) : null;
+      }
+
+      @Override
+      public void processFeature(SourceFeature sourceFeature, FeatureCollector features) {
+        for (var member : sourceFeature.relationInfo(Route.class)) {
+          features.point("stops")
+            .setAttr("ref", member.relation().ref())
+            .setAttr("relation_id", member.relation().id())
+            .setAttr("role", member.role());
+        }
+      }
+    };
+    var results = validate(
+      routeStops,
+      """
+        examples:
+        - name: stop in a bus route and a train route
+          input:
+            source: osm
+            geometry: point
+            relations:
+            - role: stop
+              tags:
+                route: bus
+                ref: 1
+            - id: 5
+              tags:
+                route: train
+                ref: RE1
+            - id: 7
+              tags:
+                route: bus
+                ref: 2
+          output:
+          - layer: stops
+            tags:
+              ref: '1'
+              relation_id: 1
+              role: stop
+          - layer: stops
+            tags:
+              ref: '2'
+              relation_id: 7
+              role: ''
+        """
+    );
+    assertTrue(results.output.ok(), results.toString());
+  }
 
   record Result(BaseSchemaValidator.Result output, String cliOutput) {}
 }

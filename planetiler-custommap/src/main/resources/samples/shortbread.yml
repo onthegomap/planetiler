@@ -344,17 +344,24 @@ layers:
   features:
   - source: osm
     geometry: line
-    # TODO get min admin level from relations
     min_size: 0
     min_zoom:
       default_value: 7
       overrides:
         0:
-          admin_level: 2
+          __any__:
+            admin_level: 2
+            __in_relation__:
+              boundary: administrative
+              admin_level: 2
     include_when:
-      __all__:
-      - boundary: administrative
-      - admin_level: [ 2, 4 ]
+      __any__:
+      - __all__:
+        - boundary: administrative
+        - admin_level: [ 2, 4 ]
+      - __in_relation__:
+          boundary: administrative
+          admin_level: [ 2, 4 ]
     attributes:
     - key: maritime
       type: boolean
@@ -365,12 +372,15 @@ layers:
       else: false
     - key: admin_level
       type: integer
+      value: '${ coalesce(min(feature.relations.map(r, int(r.tags.admin_level))), feature.tags.admin_level) }'
     - key: disputed
       value: true
       include_when:
         disputed: yes
-        # TODO: member of a relation with boundary=disputed and (admin_level unset or between 2 and 4)
         # see https://github.com/shortbread-tiles/shortbread-docs/issues/43
+        __in_relation__:
+          boundary: disputed
+          admin_level: [ "", 2, 3, 4 ] # "" matches relations without an admin_level
       else: false
 
 - id: boundary_labels
