@@ -81,12 +81,10 @@ final class RelationTagUsage {
     if (kind != Kind.OTHER && !readsPartOf(kind, expr, parent)) {
       allKeys = true;
     }
+    if (expr.getConstExpr().hasStringValue()) {
+      keys.add(expr.getConstExpr().getStringValue());
+    }
     switch (expr.getExprKindCase()) {
-      case CONST_EXPR -> {
-        if (expr.getConstExpr().hasStringValue()) {
-          keys.add(expr.getConstExpr().getStringValue());
-        }
-      }
       case SELECT_EXPR -> {
         keys.add(expr.getSelectExpr().getField());
         visit(expr.getSelectExpr().getOperand(), expr);
@@ -111,7 +109,7 @@ final class RelationTagUsage {
         visit(entry.getValue(), expr);
       });
       default -> {
-        // identifiers
+        // identifiers and constants
       }
     }
   }
