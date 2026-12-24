@@ -170,6 +170,18 @@
       <groupId>blue.strategic.parquet</groupId>
       <artifactId>parquet-floor</artifactId>
       <version>2.5</version>
+      <exclusions>
+        <!-- Only used by parquet's own codec classes, which ParquetCodecs replaces -->
+        <exclusion>
+          <groupId>io.airlift</groupId>
+          <artifactId>aircompressor</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.github.luben</groupId>
+      <artifactId>zstd-jni</artifactId>
+      <version>1.6.0-3</version>
     </dependency>
     <dependency>
       <groupId>at.yawk.lz4</groupId>
