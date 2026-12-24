@@ -60,6 +60,8 @@ public class ParquetInputFile implements Closeable {
   private static final Logger LOGGER = LoggerFactory.getLogger(ParquetInputFile.class);
   // the largest byte array the JVM can allocate
   private static final long MAX_FETCH_BYTES = Integer.MAX_VALUE - 8L;
+  private static final ParquetReadOptions READ_OPTIONS =
+    ParquetReadOptions.builder().withCodecFactory(ParquetCodecs.INSTANCE).build();
   private final ParquetMetadata metadata;
   private final RangeFile file;
   private final Path path;
@@ -112,7 +114,7 @@ public class ParquetInputFile implements Closeable {
     if (!isValidParquetFile(file)) {
       throw new FileFormatException(file + " is not a valid parquet file");
     }
-    try (var reader = ParquetFileReader.open(new RangeInputFile(file, file.length()))) {
+    try (var reader = ParquetFileReader.open(new RangeInputFile(file, file.length()), READ_OPTIONS)) {
       metadata = reader.getFooter();
       geoparquet = GeoParquetMetadata.parse(metadata.getFileMetaData());
     } catch (IOException e) {
@@ -247,7 +249,7 @@ public class ParquetInputFile implements Closeable {
             // reuse the footer parsed in the constructor instead of reading it again for each row group
             try (
               var reader = ParquetFileReader.open(inputFile,
-                new ParquetMetadata(metadata.getFileMetaData(), List.of(block)), ParquetReadOptions.builder().build(),
+                new ParquetMetadata(metadata.getFileMetaData(), List.of(block)), READ_OPTIONS,
                 inputFile.newStream())
             ) {
               group = reader.readRowGroup(0);

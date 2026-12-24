@@ -559,6 +559,8 @@ Planetiler is made possible by these awesome open source projects:
 - [PMTiles](https://github.com/protomaps/PMTiles) optimized tile storage format
 - [Apache Parquet](https://github.com/apache/parquet-mr) to support reading geoparquet files in java (with dependencies
   minimized by [parquet-floor](https://github.com/strategicblue/parquet-floor))
+- [zstd-jni](https://github.com/luben/zstd-jni), [snappy-java](https://github.com/xerial/snappy-java)
+  and [lz4-java](https://github.com/yawkat/lz4-java) to decompress parquet files
 - [MapLibre Tile Java](https://github.com/maplibre/maplibre-tile-spec/tree/main/java) for writing tiles using the
   new [MapLibre Tile format](https://maplibre.org/maplibre-tile-spec/specification/).
 - [RecordBuilder](https://github.com/Randgalt/record-builder) for generating builders and withers for Java records

@@ -29,6 +29,8 @@ The `planetiler-core` module includes the following software:
   - org.commonmark:commonmark (BSD 2-clause license)
   - org.tukaani:xz (BSD 0-Clause License)
   - blue.strategic.parquet:parquet-floor (Apache license)
+  - com.github.luben:zstd-jni (BSD 2-Clause License)
+  - at.yawk.lz4:lz4-java (Apache license)
   - org.maplibre:mlt (Apache license)
   - io.soabase.record-builder:record-builder (Apache license, build time only)
 - Adapted code:
