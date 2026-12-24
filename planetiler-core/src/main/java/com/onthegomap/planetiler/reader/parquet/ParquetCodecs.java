@@ -161,6 +161,8 @@ final class ParquetCodecs implements CompressionCodecFactory {
     }
 
     @Override
-    public void release() {}
+    public void release() {
+      // Each page gets its own arrays and the native decoders hold no state, so there is nothing to release.
+    }
   }
 }
