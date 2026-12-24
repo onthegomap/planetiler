@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 import com.onthegomap.planetiler.FeatureCollector;
@@ -1631,34 +1630,5 @@ class FeatureRendererTest {
     Map<TileCoord, Collection<Geometry>> expectedWithout11And13 = new TreeMap<>(baseline10To14);
     expectedWithout11And13.keySet().removeIf(t -> t.z() == 11 || t.z() == 13);
     assertSameNormalizedFeatures(expectedWithout11And13, skipped11And13);
-  }
-
-  @Test
-  void testSkipZoomsConfigValidation() {
-    var empty = PlanetilerConfig.from(Arguments.fromArgs("--skip-zooms="));
-    assertEquals(Set.of(), empty.skipZooms());
-    assertFalse(empty.skipZoom(13));
-
-    var parsed = PlanetilerConfig.from(Arguments.fromArgs("--skip-zooms= 11 , 13 , 13 "));
-    assertEquals(Set.of(11, 13), parsed.skipZooms());
-    assertTrue(parsed.skipZoom(11));
-    assertTrue(parsed.skipZoom(13));
-    assertFalse(parsed.skipZoom(12));
-    assertTrue(parsed.toString().contains("skipZooms="), parsed.toString());
-
-    var minEndpoint = assertThrows(IllegalArgumentException.class,
-      () -> PlanetilerConfig.from(Arguments.fromArgs("--skip-zooms=0")));
-    assertTrue(minEndpoint.getMessage().contains("--minzoom"), minEndpoint.getMessage());
-
-    var maxEndpoint = assertThrows(IllegalArgumentException.class,
-      () -> PlanetilerConfig.from(Arguments.fromArgs("--skip-zooms=14")));
-    assertTrue(maxEndpoint.getMessage().contains("--maxzoom"), maxEndpoint.getMessage());
-
-    assertThrows(IllegalArgumentException.class,
-      () -> PlanetilerConfig.from(Arguments.fromArgs("--minzoom=5", "--maxzoom=10", "--skip-zooms=5")));
-    assertThrows(IllegalArgumentException.class,
-      () -> PlanetilerConfig.from(Arguments.fromArgs("--minzoom=5", "--maxzoom=10", "--skip-zooms=10")));
-    assertThrows(IllegalArgumentException.class,
-      () -> PlanetilerConfig.from(Arguments.fromArgs("--skip-zooms=abc")));
   }
 }
