@@ -15,6 +15,8 @@ import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
@@ -91,6 +93,7 @@ public record PlanetilerConfig(
   public static final int MIN_MINZOOM = 0;
   public static final int MAX_MAXZOOM = 16;
   private static final int DEFAULT_MAXZOOM = 14;
+  private static final Pattern SKIP_ZOOM_PATTERN = Pattern.compile("(\\d{1,2})(?:\\s*-\\s*(\\d{1,2}))?");
 
   public PlanetilerConfig {
     if (minzoom > maxzoom) {
@@ -194,7 +197,8 @@ public record PlanetilerConfig(
     int maxzoom = output.getInteger("maxzoom", "highest zoom level, up to " + MAX_MAXZOOM, DEFAULT_MAXZOOM);
     Set<Integer> skipZooms = parseSkipZooms(outputAdvanced.getList(
       "skip_zooms",
-      "comma-separated interior zoom levels (strictly between minzoom and maxzoom) to skip. " +
+      "comma-separated interior zoom levels or ranges (strictly between minzoom and maxzoom) to skip, " +
+        "for example 1,3-5,9. " +
         "Skipped zooms are never rendered, post-processed, encoded, or written. " +
         "NOTE: Clients such as MapLibre still request an interior zoom when source maxzoom is higher: " +
         "a missing tile is a sparse pyramid, and a 404 overzooms the parent tile rather than a child.",
@@ -405,11 +409,19 @@ public record PlanetilerConfig(
       if (trimmed.isEmpty()) {
         continue;
       }
-      try {
-        result.add(Integer.parseInt(trimmed));
-      } catch (NumberFormatException e) {
+      Matcher matcher = SKIP_ZOOM_PATTERN.matcher(trimmed);
+      if (!matcher.matches()) {
         throw new IllegalArgumentException(
-          "--skip-zooms: expected comma-separated whole numbers, got \"" + trimmed + "\"", e);
+          "--skip-zooms: expected comma-separated zooms or ranges like 1,3-5,9, got \"" + trimmed + "\"");
+      }
+      int start = Integer.parseInt(matcher.group(1));
+      int end = matcher.group(2) == null ? start : Integer.parseInt(matcher.group(2));
+      if (end < start) {
+        throw new IllegalArgumentException(
+          "--skip-zooms: range start must be <= end, got \"" + trimmed + "\"");
+      }
+      for (int zoom = start; zoom <= end; zoom++) {
+        result.add(zoom);
       }
     }
     return Set.copyOf(result);

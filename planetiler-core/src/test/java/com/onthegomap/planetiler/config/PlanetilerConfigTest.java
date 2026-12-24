@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -76,6 +78,20 @@ class PlanetilerConfigTest {
     assertTrue(parsed.toString().contains("skipZooms="), parsed.toString());
   }
 
+  @ParameterizedTest
+  @CsvSource(value = {
+    "1,3-5,9; 1,3,4,5,9",
+    "3-3; 3",
+    "3-5,4-6; 3,4,5,6",
+    "' 3 - 5 , 9 '; 3,4,5,9",
+    "1-13; 1,2,3,4,5,6,7,8,9,10,11,12,13",
+  }, delimiter = ';')
+  void skipZoomsRanges(String arg, String expected) {
+    var config = PlanetilerConfig.from(Arguments.of("skip_zooms", arg));
+
+    assertEquals(Stream.of(expected.split(",")).map(Integer::valueOf).collect(Collectors.toSet()), config.skipZooms());
+  }
+
   @Test
   void rejectsSkipZoomAtMinzoom() {
     var arguments = Arguments.fromArgs("--skip-zooms=0");
@@ -99,6 +115,13 @@ class PlanetilerConfigTest {
     "--minzoom=5 --maxzoom=10 --skip-zooms=5",
     "--minzoom=5 --maxzoom=10 --skip-zooms=10",
     "--skip-zooms=abc",
+    "--skip-zooms=5-3",
+    "--skip-zooms=3-",
+    "--skip-zooms=-3",
+    "--skip-zooms=3-4-5",
+    "--skip-zooms=0-3",
+    "--skip-zooms=12-14",
+    "--skip-zooms=1-2000000000",
   })
   void rejectsInvalidSkipZooms(String args) {
     var arguments = Arguments.fromArgs(args.split("\\s"));
