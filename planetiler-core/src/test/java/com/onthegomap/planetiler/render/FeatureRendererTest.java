@@ -1578,4 +1578,57 @@ class FeatureRendererTest {
       renderedTileFeatures(feature, TileCoord.ofXYZ(Z14_TILES / 2, Z14_TILES / 2, 14))
     );
   }
+
+  @Test
+  void testSkipZooms() {
+    var polyGeom = rectangle(0.5 + Z14_PX * 16, 0.5 + Z14_PX * 16, 0.5 + Z14_PX * 240, 0.5 + Z14_PX * 240);
+    var pointGeom = newPoint(0.5 + Z14_WIDTH / 2, 0.5 + Z14_WIDTH / 2);
+    var lineGeom = newLineString(
+      0.5 + Z14_PX * 16, 0.5 + Z14_PX * 16,
+      0.5 + Z14_PX * 240, 0.5 + Z14_PX * 240
+    );
+
+    // Default config still emits z13
+    config = PlanetilerConfig.defaults();
+    var baselinePoly = renderGeometry(polygonFeature(polyGeom).setZoomRange(12, 14).setBufferPixels(4));
+    var baselinePoint = renderGeometry(pointFeature(pointGeom).setZoomRange(12, 14));
+    var baselineLine = renderGeometry(lineFeature(lineGeom).setZoomRange(12, 14).setBufferPixels(4));
+    assertEquals(Set.of(12, 13, 14), baselinePoly.keySet().stream().map(TileCoord::z).collect(Collectors.toSet()));
+    assertEquals(Set.of(12, 13, 14), baselinePoint.keySet().stream().map(TileCoord::z).collect(Collectors.toSet()));
+    assertEquals(Set.of(12, 13, 14), baselineLine.keySet().stream().map(TileCoord::z).collect(Collectors.toSet()));
+
+    // --skip-zooms=13 emits z12 and z14 equal to baseline and omits z13
+    config = PlanetilerConfig.from(Arguments.fromArgs("--skip-zooms=13"));
+    var skippedPoly = renderGeometry(polygonFeature(polyGeom).setZoomRange(12, 14).setBufferPixels(4));
+    var skippedPoint = renderGeometry(pointFeature(pointGeom).setZoomRange(12, 14));
+    var skippedLine = renderGeometry(lineFeature(lineGeom).setZoomRange(12, 14).setBufferPixels(4));
+    assertEquals(Set.of(12, 14), skippedPoly.keySet().stream().map(TileCoord::z).collect(Collectors.toSet()));
+    assertEquals(Set.of(12, 14), skippedPoint.keySet().stream().map(TileCoord::z).collect(Collectors.toSet()));
+    assertEquals(Set.of(12, 14), skippedLine.keySet().stream().map(TileCoord::z).collect(Collectors.toSet()));
+
+    Map<TileCoord, Collection<Geometry>> expectedPoly = new TreeMap<>(baselinePoly);
+    expectedPoly.keySet().removeIf(t -> t.z() == 13);
+    assertSameNormalizedFeatures(expectedPoly, skippedPoly);
+
+    Map<TileCoord, Collection<Geometry>> expectedPoint = new TreeMap<>(baselinePoint);
+    expectedPoint.keySet().removeIf(t -> t.z() == 13);
+    assertSameNormalizedFeatures(expectedPoint, skippedPoint);
+
+    Map<TileCoord, Collection<Geometry>> expectedLine = new TreeMap<>(baselineLine);
+    expectedLine.keySet().removeIf(t -> t.z() == 13);
+    assertSameNormalizedFeatures(expectedLine, skippedLine);
+
+    // --skip-zooms=11,13 omits both zooms and preserves neighboring zooms
+    config = PlanetilerConfig.defaults();
+    var baseline10To14 = renderGeometry(polygonFeature(polyGeom).setZoomRange(10, 14).setBufferPixels(4));
+    assertEquals(Set.of(10, 11, 12, 13, 14),
+      baseline10To14.keySet().stream().map(TileCoord::z).collect(Collectors.toSet()));
+
+    config = PlanetilerConfig.from(Arguments.fromArgs("--skip-zooms=11,13"));
+    var skipped11And13 = renderGeometry(polygonFeature(polyGeom).setZoomRange(10, 14).setBufferPixels(4));
+    assertEquals(Set.of(10, 12, 14), skipped11And13.keySet().stream().map(TileCoord::z).collect(Collectors.toSet()));
+    Map<TileCoord, Collection<Geometry>> expectedWithout11And13 = new TreeMap<>(baseline10To14);
+    expectedWithout11And13.keySet().removeIf(t -> t.z() == 11 || t.z() == 13);
+    assertSameNormalizedFeatures(expectedWithout11And13, skipped11And13);
+  }
 }

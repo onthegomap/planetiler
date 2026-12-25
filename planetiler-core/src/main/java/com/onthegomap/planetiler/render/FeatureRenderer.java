@@ -71,6 +71,9 @@ public class FeatureRenderer implements Consumer<FeatureCollector.Feature>, Clos
     // geometries are filtered by min size after processing before they are emitted, but do cheap pre-filtering here
     // to avoid processing features that won't emit anything
     for (int zoom = feature.getMaxZoom(); zoom >= feature.getMinZoom(); zoom--) {
+      if (config.skipZoom(zoom)) {
+        continue;
+      }
       double scale = 1 << zoom;
       double minSize = feature.getMinPixelSizeAtZoom(zoom);
       if (feature.hasLinearRanges()) {

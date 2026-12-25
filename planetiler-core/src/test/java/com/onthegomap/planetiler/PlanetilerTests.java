@@ -1195,6 +1195,37 @@ class PlanetilerTests {
     )));
   }
 
+  @Test
+  void testSkipZooms() throws Exception {
+    double x = 0.5 + Z14_WIDTH / 2;
+    double y = 0.5 + Z14_WIDTH / 2;
+    double lat = GeoUtils.getWorldLat(y);
+    double lng = GeoUtils.getWorldLon(x);
+
+    var results = runWithReaderFeatures(
+      Map.of("threads", "1", "skip-zooms", "13"),
+      List.of(
+        newReaderFeature(newPoint(lng, lat), Map.of("attr", "value"))
+      ),
+      (in, features) -> features.point("layer")
+        .setZoomRange(12, 14)
+        .inheritAttrFromSource("attr"),
+      (layer, zoom, items) -> {
+        assertNotEquals(13, zoom, "skipped zoom should not be post-processed");
+        return items;
+      }
+    );
+
+    assertEquals(Set.of(
+      TileCoord.ofXYZ(Z12_TILES / 2, Z12_TILES / 2, 12),
+      TileCoord.ofXYZ(Z14_TILES / 2, Z14_TILES / 2, 14)
+    ), results.tiles.keySet());
+    assertSubmap(Map.of(
+      "minzoom", "0",
+      "maxzoom", "14"
+    ), results.metadata);
+  }
+
   @ParameterizedTest
   @CsvSource({
     "chesapeake.wkb, 4076",
