@@ -33,7 +33,6 @@ public class TileFindings {
     return layer.isEmpty() ? problem : problem + " in " + layer;
   }
 
-  // Checking a polygon takes much longer than adding a finding, so threads rarely wait for each other here.
   synchronized void add(Finding finding) {
     total++;
     counts.merge(new Category(finding.problem, finding.layer, finding.tile.z()), 1L, Long::sum);

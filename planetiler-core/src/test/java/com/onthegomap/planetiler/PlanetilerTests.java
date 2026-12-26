@@ -184,6 +184,7 @@ class PlanetilerTests {
     try (Mbtiles db = Mbtiles.newInMemoryDatabase(config.arguments())) {
       TileArchiveWriter.writeOutput(featureGroup, db, () -> 0L, new TileArchiveMetadata(profile, config),
         null, config, stats);
+      TestUtils.assertPassesArchiveCheck(db);
       var tileMap = TestUtils.getTileMap(db);
       tileMap.values().forEach(fs -> fs.forEach(f -> f.geometry().validate()));
       int tileDataCount = db.compactDb() ? TestUtils.getTilesDataCount(db) : 0;
@@ -2979,6 +2980,7 @@ class PlanetilerTests {
       };
 
       if (checkMetadata) {
+        TestUtils.assertPassesArchiveCheck(db);
         assertSubmap(Map.of(
           "format", switch (tileFormat) {
             case MLT -> "application/vnd.maplibre-tile";
@@ -3070,6 +3072,7 @@ class PlanetilerTests {
       .run();
 
     try (Mbtiles db = Mbtiles.newReadOnlyDatabase(mbtiles)) {
+      TestUtils.assertPassesArchiveCheck(db);
       long fileCount = 0, globCount = 0, globZipCount = 0;
       var tileMap = TestUtils.getTileMap(db);
       for (var tile : tileMap.values()) {
@@ -3117,6 +3120,7 @@ class PlanetilerTests {
       .run();
 
     try (Mbtiles db = Mbtiles.newReadOnlyDatabase(mbtiles)) {
+      TestUtils.assertPassesArchiveCheck(db);
       Set<String> uniqueNames = new HashSet<>();
       long featureCount = 0;
       var tileMap = TestUtils.getTileMap(db);
@@ -3157,6 +3161,7 @@ class PlanetilerTests {
       .run();
 
     try (Mbtiles db = Mbtiles.newReadOnlyDatabase(mbtiles)) {
+      TestUtils.assertPassesArchiveCheck(db);
       Set<String> uniqueIds = new HashSet<>();
       long featureCount = 0;
       var tileMap = TestUtils.getTileMap(db);
@@ -3207,6 +3212,7 @@ class PlanetilerTests {
       .run();
 
     try (var db = com.onthegomap.planetiler.mbtiles.Mbtiles.newReadOnlyDatabase(mbtiles)) {
+      TestUtils.assertPassesArchiveCheck(db);
       long featureCount = 0;
       for (var tile : TestUtils.getTileMap(db).values()) {
         for (var feature : tile) {
@@ -3261,6 +3267,8 @@ class PlanetilerTests {
       Mbtiles remote = Mbtiles.newReadOnlyDatabase(remoteOutput);
       Mbtiles local = Mbtiles.newReadOnlyDatabase(localOutput)
     ) {
+      TestUtils.assertPassesArchiveCheck(remote);
+      TestUtils.assertPassesArchiveCheck(local);
       var tiles = TestUtils.getTileMap(local);
       assertFalse(tiles.isEmpty());
       assertEquals(tiles, TestUtils.getTileMap(remote));
@@ -3769,6 +3777,8 @@ class PlanetilerTests {
       Mbtiles db1 = Mbtiles.newReadOnlyDatabase(mbtiles);
       Mbtiles db2 = Mbtiles.newReadOnlyDatabase(mbtiles2)
     ) {
+      TestUtils.assertPassesArchiveCheck(db1);
+      TestUtils.assertPassesArchiveCheck(db2);
       assertEquals(TestUtils.getTileMap(db1), TestUtils.getTileMap(db2));
     }
     assertArrayEquals(Files.readAllBytes(mbtiles), Files.readAllBytes(mbtiles2));
@@ -3806,6 +3816,7 @@ class PlanetilerTests {
     var osmBounds = new OsmInputFile(osmPath).getLatLonBounds();
     assertTrue(lookups.stream().allMatch(osmBounds::equals), lookups::toString);
     try (Mbtiles db = Mbtiles.newReadOnlyDatabase(first)) {
+      TestUtils.assertPassesArchiveCheck(db);
       assertFalse(TestUtils.getTileMap(db).isEmpty());
       assertNotNull(db.metadataTable().getAll().get("planetiler:osm:osmosisreplicationseq"));
     }
@@ -3982,6 +3993,8 @@ class PlanetilerTests {
       Mbtiles expectedDb = Mbtiles.newReadOnlyDatabase(expected);
       Mbtiles actualDb = Mbtiles.newReadOnlyDatabase(actual)
     ) {
+      TestUtils.assertPassesArchiveCheck(expectedDb);
+      TestUtils.assertPassesArchiveCheck(actualDb);
       var tiles = TestUtils.getTileMap(expectedDb);
       assertEquals(Set.of("shapefile", "geojson", "osm", "geopackage", "parquet", "overture"),
         tiles.values().stream().flatMap(List::stream).map(feature -> feature.attrs().get("source"))

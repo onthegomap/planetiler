@@ -59,7 +59,7 @@ import vector_tile.VectorTileProto;
 public class CheckArchive {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(CheckArchive.class);
-  private final TileArchiveConfig input;
+  private final ReadableTileArchive archive;
   private final PlanetilerConfig config;
   private final TileFindings findings;
   private final List<String> archiveProblems = new ArrayList<>();
@@ -68,8 +68,8 @@ public class CheckArchive {
   /** Bit {@code z} is set if the layer is in a tile at zoom {@code z}. */
   private final Map<String, Integer> zoomsByLayer = new ConcurrentHashMap<>();
 
-  private CheckArchive(TileArchiveConfig input, PlanetilerConfig config, int maxExamples) {
-    this.input = input;
+  private CheckArchive(ReadableTileArchive archive, PlanetilerConfig config, int maxExamples) {
+    this.archive = archive;
     this.config = config;
     this.findings = new TileFindings(maxExamples);
   }
@@ -109,41 +109,50 @@ public class CheckArchive {
    * @param maxExamples how many examples of each problem in each layer to keep
    */
   public static Result check(TileArchiveConfig input, PlanetilerConfig config, int maxExamples) {
-    return new CheckArchive(input, config, maxExamples).run();
-  }
-
-  private Result run() {
-    try (var reader = TileArchives.newReader(input, config)) {
-      var metadata = reader.metadata();
-      checkTiles(reader, metadata);
-      checkArchiveZooms(metadata);
-      checkVectorLayers(metadata);
+    try (var archive = TileArchives.newReader(input, config)) {
+      return check(archive, config, maxExamples);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /**
+   * Checks every tile in {@code archive}, which stays open.
+   *
+   * @param maxExamples how many examples of each problem in each layer to keep
+   */
+  public static Result check(ReadableTileArchive archive, PlanetilerConfig config, int maxExamples) {
+    return new CheckArchive(archive, config, maxExamples).run();
+  }
+
+  private Result run() {
+    var metadata = archive.metadata();
+    checkTiles(metadata);
+    checkArchiveZooms(metadata);
+    checkVectorLayers(metadata);
     return new Result(tiles.sum(), polygons.sum(), List.copyOf(archiveProblems), findings);
   }
 
-  private void checkTiles(ReadableTileArchive reader, TileArchiveMetadata metadata) {
+  private void checkTiles(TileArchiveMetadata metadata) {
     var pipeline = WorkerPipeline.start("check", config.arguments().getStats())
       .<TileRun>fromGenerator("read", next -> {
-        if (reader instanceof ReadablePmtiles archive) {
-          var pmtiles = new PmtilesChecks();
-          try (var entries = archive.getAllEntries()) {
+        if (archive instanceof ReadablePmtiles pmtiles) {
+          var pmtilesChecks = new PmtilesChecks();
+          try (var entries = pmtiles.getAllEntries()) {
             while (entries.hasNext()) {
               var entry = entries.next();
-              pmtiles.accept(entry);
+              pmtilesChecks.accept(entry);
               next.accept(new TileRun(
                 TileCoord.hilbertDecode(entry.tileId()),
                 TileCoord.hilbertDecode(entry.tileId() + entry.runLength() - 1),
-                archive.getTileData(entry)
+                pmtiles.getTileData(entry)
               ));
               tiles.add(entry.runLength());
             }
           }
-          archiveProblems.addAll(pmtiles.finish(archive.getHeader()));
+          archiveProblems.addAll(pmtilesChecks.finish(pmtiles.getHeader()));
         } else {
-          try (var iterator = reader.getAllTiles()) {
+          try (var iterator = archive.getAllTiles()) {
             while (iterator.hasNext()) {
               var tile = iterator.next();
               next.accept(new TileRun(tile.coord(), tile.coord(), tile.bytes()));
