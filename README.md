@@ -236,7 +236,8 @@ instead of downloading anything that is missing.
 - **Long runs:** Monaco takes seconds, but inputs over about 1GB (large countries, continents, the planet) may take
   minutes to hours. You can use `--loginterval=1m` to print progress less often than every 10 seconds.
 - **Checking the output:** `planetiler stats <archive>` writes the size of each layer in each tile to a
-  `.layerstats.tsv.gz` file next to it, `planetiler compare <a> <b>` compares two archives tile by tile, and
+  `.layerstats.tsv.gz` file next to it, `planetiler check <archive>` looks for problems like invalid polygons (and exits
+  with `1` if it finds any), `planetiler compare <a> <b>` compares two archives tile by tile, and
   [`pmtiles show`](https://docs.protomaps.com/pmtiles/cli) prints the metadata and layers of a `.pmtiles` file.
 - **Custom maps in YAML:** the format is described in [planetiler-custommap](planetiler-custommap/README.md), with a
   JSON schema for editors in [planetiler.schema.json](planetiler-custommap/planetiler.schema.json).

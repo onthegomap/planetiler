@@ -29,6 +29,7 @@ import com.onthegomap.planetiler.geo.MutableCoordinateSequence;
 import com.onthegomap.planetiler.reader.WithTags;
 import com.onthegomap.planetiler.util.Hilbert;
 import com.onthegomap.planetiler.util.LayerAttrStats;
+import com.onthegomap.planetiler.util.ZigZag;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -158,8 +159,8 @@ public class VectorTile {
 
         length--;
 
-        dx = zigZagDecode(dx);
-        dy = zigZagDecode(dy);
+        dx = ZigZag.decode(dx);
+        dy = ZigZag.decode(dy);
 
         inX = inX + dx;
         inY = inY + dy;
@@ -180,8 +181,8 @@ public class VectorTile {
           int dxOut = nextX - outX;
           int dyOut = nextY - outY;
           result.add(
-            zigZagEncode(dxOut),
-            zigZagEncode(dyOut)
+            ZigZag.encode(dxOut),
+            ZigZag.encode(dyOut)
           );
           outX = nextX;
           outY = nextY;
@@ -193,16 +194,6 @@ public class VectorTile {
       result.elementsCount = moveToIdx;
     }
     return result.toArray();
-  }
-
-  static int zigZagEncode(int n) {
-    // https://developers.google.com/protocol-buffers/docs/encoding#types
-    return (n << 1) ^ (n >> 31);
-  }
-
-  private static int zigZagDecode(int n) {
-    // https://developers.google.com/protocol-buffers/docs/encoding#types
-    return ((n >> 1) ^ (-(n & 1)));
   }
 
   private static Geometry decodeCommands(GeometryType geomType, int[] commands, double SCALE) throws GeometryException {
@@ -253,8 +244,8 @@ public class VectorTile {
 
           length--;
 
-          dx = zigZagDecode(dx);
-          dy = zigZagDecode(dy);
+          dx = ZigZag.decode(dx);
+          dy = ZigZag.decode(dy);
 
           x = x + dx;
           y = y + dy;
@@ -443,8 +434,8 @@ public class VectorTile {
    */
   public static int hilbertIndex(Geometry geometry) {
     Coordinate coord = geometry.getCoordinate();
-    int x = zigZagEncode((int) Math.round(coord.x * 4096 / 256));
-    int y = zigZagEncode((int) Math.round(coord.y * 4096 / 256));
+    int x = ZigZag.encode((int) Math.round(coord.x * 4096 / 256));
+    int y = ZigZag.encode((int) Math.round(coord.y * 4096 / 256));
     return (int) Hilbert.hilbertXYToIndex(15, x, y);
   }
 
@@ -479,11 +470,11 @@ public class VectorTile {
     int width = EXTENT + min + min;
     return new VectorGeometry(new int[]{
       CommandEncoder.commandAndLength(Command.MOVE_TO, 1),
-      zigZagEncode(-min), zigZagEncode(-min),
+      ZigZag.encode(-min), ZigZag.encode(-min),
       CommandEncoder.commandAndLength(Command.LINE_TO, 3),
-      zigZagEncode(width), 0,
-      0, zigZagEncode(width),
-      zigZagEncode(-width), 0,
+      ZigZag.encode(width), 0,
+      0, ZigZag.encode(width),
+      ZigZag.encode(-width), 0,
       CommandEncoder.commandAndLength(Command.CLOSE_PATH, 1)
     }, GeometryType.POLYGON, 0);
   }
@@ -771,8 +762,8 @@ public class VectorTile {
       if (geometryType != GeometryType.POINT || result.isEmpty()) {
         result.add(commands[0]);
       }
-      result.add(zigZagEncode(zigZagDecode(commands[1]) - overallX));
-      result.add(zigZagEncode(zigZagDecode(commands[2]) - overallY));
+      result.add(ZigZag.encode(ZigZag.decode(commands[1]) - overallX));
+      result.add(ZigZag.encode(ZigZag.decode(commands[2]) - overallY));
       if (commands.length > 3) {
         result.add(commands, 3, commands.length - 3);
       }
@@ -787,8 +778,8 @@ public class VectorTile {
         if (length > 0) {
           length--;
           if (command != Command.CLOSE_PATH.value) {
-            x += zigZagDecode(commands[i++]);
-            y += zigZagDecode(commands[i++]);
+            x += ZigZag.decode(commands[i++]);
+            y += ZigZag.decode(commands[i++]);
           }
         }
       }
@@ -984,8 +975,8 @@ public class VectorTile {
 
           length--;
 
-          dx = zigZagDecode(dx);
-          dy = zigZagDecode(dy);
+          dx = ZigZag.decode(dx);
+          dy = ZigZag.decode(dy);
 
           int nextX = x + dx;
           int nextY = y + dy;
@@ -1048,8 +1039,8 @@ public class VectorTile {
 
         if (length > 0) {
           length--;
-          x += zigZagDecode(commands[i++]);
-          y += zigZagDecode(commands[i++]);
+          x += ZigZag.decode(commands[i++]);
+          y += ZigZag.decode(commands[i++]);
           if (x < min || y < min || x > max || y > max) {
             if (result == null) {
               // short-circuit the common case of only a single point that gets filtered-out
@@ -1061,7 +1052,7 @@ public class VectorTile {
             }
           } else {
             if (result != null) {
-              result.add(zigZagEncode(x - lastX), zigZagEncode(y - lastY));
+              result.add(ZigZag.encode(x - lastX), ZigZag.encode(y - lastY));
             }
             lastX = x;
             lastY = y;
@@ -1106,8 +1097,8 @@ public class VectorTile {
         return null;
       }
       double factor = 1 << scale;
-      double x = zigZagDecode(commands[1]) * SIZE / EXTENT / factor;
-      double y = zigZagDecode(commands[2]) * SIZE / EXTENT / factor;
+      double x = ZigZag.decode(commands[1]) * SIZE / EXTENT / factor;
+      double y = ZigZag.decode(commands[2]) * SIZE / EXTENT / factor;
       return new CoordinateXY(x, y);
     }
   }
@@ -1295,8 +1286,8 @@ public class VectorTile {
         }
 
         // delta, then zigzag
-        result.add(zigZagEncode(_x - x));
-        result.add(zigZagEncode(_y - y));
+        result.add(ZigZag.encode(_x - x));
+        result.add(ZigZag.encode(_y - y));
         numPoints++;
 
         x = _x;

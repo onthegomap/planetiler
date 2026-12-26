@@ -170,39 +170,39 @@ public class ReadablePmtiles implements ReadableTileArchive {
     }
   }
 
-  private Stream<TileCoord> getTileCoords(List<Pmtiles.Entry> dir) {
+  private Stream<Pmtiles.Entry> getEntries(List<Pmtiles.Entry> dir) {
     return dir.stream().flatMap(entry -> entry.runLength() == 0 ?
-      getTileCoords(readDir(header.leafDirectoriesOffset() + entry.offset(), entry.length())) : LongStream
-        .range(entry.tileId(), entry.tileId() + entry.runLength()).mapToObj(TileCoord::hilbertDecode));
+      getEntries(readDir(header.leafDirectoriesOffset() + entry.offset(), entry.length())) : Stream.of(entry));
   }
 
-  private Stream<Tile> getTiles(List<Pmtiles.Entry> dir) {
-    return dir.stream().mapMulti((entry, next) -> {
-      try {
-        if (entry.runLength == 0) {
-          getTiles(readDir(header.leafDirectoriesOffset() + entry.offset(), entry.length())).forEach(next);
-        } else {
-          var data = getBytes(header.tileDataOffset() + entry.offset(), entry.length());
-          for (int i = 0; i < entry.runLength(); i++) {
-            next.accept(new Tile(TileCoord.hilbertDecode(entry.tileId() + i), data));
-          }
-        }
-      } catch (IOException e) {
-        throw new IllegalStateException("Failed to iterate through pmtiles archive ", e);
-      }
-    });
+  /** Returns every run of identical tiles in the archive, in the order the directories list them. */
+  public CloseableIterator<Pmtiles.Entry> getAllEntries() {
+    return CloseableIterator.of(getEntries(readDir(header.rootDirOffset(), (int) header.rootDirLength())));
+  }
+
+  /** Returns the archived bytes that all tiles in {@code entry} share. */
+  public byte[] getTileData(Pmtiles.Entry entry) {
+    try {
+      return getBytes(header.tileDataOffset() + entry.offset(), entry.length());
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to read tile data from pmtiles archive", e);
+    }
   }
 
   @Override
   public CloseableIterator<TileCoord> getAllTileCoords() {
-    List<Pmtiles.Entry> rootDir = readDir(header.rootDirOffset(), (int) header.rootDirLength());
-    return CloseableIterator.of(getTileCoords(rootDir));
+    return CloseableIterator.of(getAllEntries().stream().flatMap(entry -> LongStream
+      .range(entry.tileId(), entry.tileId() + entry.runLength()).mapToObj(TileCoord::hilbertDecode)));
   }
 
   @Override
   public CloseableIterator<Tile> getAllTiles() {
-    List<Pmtiles.Entry> rootDir = readDir(header.rootDirOffset(), (int) header.rootDirLength());
-    return CloseableIterator.of(getTiles(rootDir));
+    return CloseableIterator.of(getAllEntries().stream().mapMulti((entry, next) -> {
+      var data = getTileData(entry);
+      for (int i = 0; i < entry.runLength(); i++) {
+        next.accept(new Tile(TileCoord.hilbertDecode(entry.tileId() + i), data));
+      }
+    }));
   }
 
   @Override

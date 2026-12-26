@@ -19,7 +19,6 @@
 package com.onthegomap.planetiler;
 
 import static com.onthegomap.planetiler.TestUtils.*;
-import static com.onthegomap.planetiler.VectorTile.zigZagEncode;
 import static com.onthegomap.planetiler.geo.GeoUtils.JTS_FACTORY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,6 +29,7 @@ import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 import com.google.common.primitives.Ints;
 import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
+import com.onthegomap.planetiler.util.ZigZag;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -546,8 +546,8 @@ class VectorTileTest {
     assertArrayEquals(
       new int[]{
         VectorTile.Command.MOVE_TO.value | (1 << 3),
-        zigZagEncode((int) (-5d * 4096 / 256)),
-        zigZagEncode((int) (-5d * 4096 / 256)),
+        ZigZag.encode((int) (-5d * 4096 / 256)),
+        ZigZag.encode((int) (-5d * 4096 / 256)),
       },
       VectorTile.encodeGeometry(newPoint(-5, -5))
         .filterPointsOutsideBuffer(5).commands()
@@ -570,8 +570,8 @@ class VectorTileTest {
     assertArrayEquals(
       new int[]{
         VectorTile.Command.MOVE_TO.value | (1 << 3),
-        zigZagEncode(4096),
-        zigZagEncode(4096),
+        ZigZag.encode(4096),
+        ZigZag.encode(4096),
       },
       VectorTile.encodeGeometry(newMultiPoint(
         newPoint(-5, -5),
@@ -585,8 +585,8 @@ class VectorTileTest {
     assertArrayEquals(
       new int[]{
         VectorTile.Command.MOVE_TO.value | (1 << 3),
-        zigZagEncode(4096),
-        zigZagEncode(4096),
+        ZigZag.encode(4096),
+        ZigZag.encode(4096),
       },
       VectorTile.encodeGeometry(newMultiPoint(
         newPoint(256, 256),
