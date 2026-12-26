@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
@@ -29,7 +30,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import org.locationtech.jts.geom.CoordinateXY;
+import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.LinearRing;
 import org.locationtech.jts.geom.Polygonal;
 import org.locationtech.jts.operation.valid.IsValidOp;
 import org.maplibre.mlt.data.Layer;
@@ -91,19 +93,19 @@ public class CheckArchive {
         "expected 1 archive to check, got " + archives.size() + ". Usage: " + ArgumentHelp.planetilerCommand(usage));
     }
     var result = check(TileArchiveConfig.from(archives.getFirst()), config, maxExamples);
-    if (LOGGER.isInfoEnabled()) {
-      logSummary(result);
-    }
+    logSummary(result);
     System.exit(result.ok() ? 0 : 1);
   }
 
   private static void logSummary(Result result) {
-    var format = Format.defaultInstance();
-    result.findings.examples().forEach(finding -> LOGGER.info("  {}", finding));
-    result.findings.counts().forEach((category, count) -> LOGGER.info("  {}: {}", category, format.integer(count)));
-    result.archiveProblems.forEach(problem -> LOGGER.info("  {}", problem));
-    LOGGER.info("Checked {} tiles, {} polygons", format.integer(result.tiles), format.integer(result.polygons));
-    LOGGER.info("Problems: {}", format.integer(result.archiveProblems.size() + result.findings.total()));
+    if (LOGGER.isInfoEnabled()) {
+      var format = Format.defaultInstance();
+      result.findings.examples().forEach(finding -> LOGGER.info("  {}", finding));
+      result.findings.counts().forEach((category, count) -> LOGGER.info("  {}: {}", category, format.integer(count)));
+      result.archiveProblems.forEach(problem -> LOGGER.info("  {}", problem));
+      LOGGER.info("Checked {} tiles, {} polygons", format.integer(result.tiles), format.integer(result.polygons));
+      LOGGER.info("Problems: {}", format.integer(result.archiveProblems.size() + result.findings.total()));
+    }
   }
 
   /**
@@ -190,8 +192,8 @@ public class CheckArchive {
     checkLayerNames(run, layers.stream().map(Layer::name).toList());
     for (var layer : layers) {
       for (var feature : layer.features()) {
-        if (feature.getGeometry() instanceof Polygonal polygon) {
-          checkPolygon(run.first, layer.name(), TileRing.fromJts(polygon));
+        if (feature.getGeometry() instanceof Polygonal) {
+          checkPolygon(run.first, layer.name(), TileRings.of(feature.getGeometry()));
         }
       }
     }
@@ -213,8 +215,8 @@ public class CheckArchive {
     for (var layer : layers) {
       for (var feature : layer.getFeaturesList()) {
         try {
-          var rings = TileRing.decode(feature);
-          if (feature.getType() == VectorTileProto.Tile.GeomType.POLYGON) {
+          var rings = MvtRingDecoder.decode(feature);
+          if (!rings.isEmpty()) {
             checkPolygon(coord, layer.getName(), rings);
           }
         } catch (IllegalArgumentException e) {
@@ -245,33 +247,31 @@ public class CheckArchive {
     }
   }
 
-  private void checkPolygon(TileCoord coord, String layer, List<TileRing> rings) {
+  private void checkPolygon(TileCoord coord, String layer, List<LinearRing> rings) {
     polygons.increment();
     boolean first = true;
     for (var ring : rings) {
-      long twiceArea = ring.twiceArea();
-      if (twiceArea == 0) {
-        addFinding(ZERO_AREA_RING, layer, coord, ring, ring.size() + " points");
+      double area = TileRings.signedArea(ring);
+      if (area == 0) {
+        addFinding(ZERO_AREA_RING, layer, coord, ring.getCoordinate(), ring.getNumPoints() + " points");
       } else {
-        if (first && twiceArea < 0) {
-          addFinding(STARTS_WITH_HOLE, layer, coord, ring, ring.size() + " points");
+        if (first && area < 0) {
+          addFinding(STARTS_WITH_HOLE, layer, coord, ring.getCoordinate(), ring.getNumPoints() + " points");
         }
         first = false;
       }
     }
-    for (var polygon : TileRing.groupIntoPolygons(rings)) {
-      var error = new IsValidOp(TileRing.toJts(polygon)).getValidationError();
+    for (var polygon : TileRings.groupIntoPolygons(rings)) {
+      var error = new IsValidOp(polygon).getValidationError();
       if (error != null) {
-        var exterior = polygon.getFirst();
-        var at = error.getCoordinate() == null ? new CoordinateXY(exterior.xs()[0], exterior.ys()[0]) :
-          error.getCoordinate();
-        findings.add(new TileFindings.Finding(INVALID_POLYGON, layer, coord, at.x, at.y, error.getMessage()));
+        var at = Objects.requireNonNullElse(error.getCoordinate(), polygon.getCoordinate());
+        addFinding(INVALID_POLYGON, layer, coord, at, error.getMessage());
       }
     }
   }
 
-  private void addFinding(String problem, String layer, TileCoord coord, TileRing ring, String detail) {
-    findings.add(new TileFindings.Finding(problem, layer, coord, ring.xs()[0], ring.ys()[0], detail));
+  private void addFinding(String problem, String layer, TileCoord tile, Coordinate at, String detail) {
+    findings.add(new TileFindings.Finding(problem, layer, tile, at.x, at.y, detail));
   }
 
   private void checkVectorLayers(TileArchiveMetadata metadata) {
