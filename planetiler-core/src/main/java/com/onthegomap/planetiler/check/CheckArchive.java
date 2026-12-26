@@ -57,12 +57,7 @@ import vector_tile.VectorTileProto;
  * </pre>
  */
 public class CheckArchive {
-  static final String BAD_TILE = "tile does not decode";
-  static final String REPEATED_LAYER = "layer name used twice";
-  static final String BAD_GEOMETRY = "geometry does not decode";
-  static final String INVALID_POLYGON = "invalid polygon";
-  static final String STARTS_WITH_HOLE = "polygon starts with a hole";
-  static final String ZERO_AREA_RING = "ring with no area";
+
   private static final Logger LOGGER = LoggerFactory.getLogger(CheckArchive.class);
   private final TileArchiveConfig input;
   private final PlanetilerConfig config;
@@ -183,7 +178,8 @@ public class CheckArchive {
         checkMvt(run, bytes);
       }
     } catch (IOException e) {
-      findings.add(new TileFindings.Finding(BAD_TILE, "", run.first, 0, 0, String.valueOf(e.getMessage())));
+      findings
+        .add(new TileFindings.Finding("tile does not decode", "", run.first, 0, 0, String.valueOf(e.getMessage())));
     }
   }
 
@@ -220,7 +216,8 @@ public class CheckArchive {
             checkPolygon(coord, layer.getName(), rings);
           }
         } catch (IllegalArgumentException e) {
-          findings.add(new TileFindings.Finding(BAD_GEOMETRY, layer.getName(), coord, 0, 0, e.getMessage()));
+          findings
+            .add(new TileFindings.Finding("geometry does not decode", layer.getName(), coord, 0, 0, e.getMessage()));
         }
       }
     }
@@ -230,7 +227,7 @@ public class CheckArchive {
     Set<String> seen = new HashSet<>();
     for (String name : names) {
       if (!seen.add(name)) {
-        findings.add(new TileFindings.Finding(REPEATED_LAYER, name, run.first, 0, 0, "in the same tile"));
+        findings.add(new TileFindings.Finding("layer name used twice", name, run.first, 0, 0, "in the same tile"));
       }
       trackZooms(name, run);
     }
@@ -253,10 +250,10 @@ public class CheckArchive {
     for (var ring : rings) {
       double area = TileRings.signedArea(ring);
       if (area == 0) {
-        addFinding(ZERO_AREA_RING, layer, coord, ring.getCoordinate(), ring.getNumPoints() + " points");
+        addFinding("ring with no area", layer, coord, ring.getCoordinate(), ring.getNumPoints() + " points");
       } else {
         if (first && area < 0) {
-          addFinding(STARTS_WITH_HOLE, layer, coord, ring.getCoordinate(), ring.getNumPoints() + " points");
+          addFinding("polygon starts with a hole", layer, coord, ring.getCoordinate(), ring.getNumPoints() + " points");
         }
         first = false;
       }
@@ -265,7 +262,7 @@ public class CheckArchive {
       var error = new IsValidOp(polygon).getValidationError();
       if (error != null) {
         var at = Objects.requireNonNullElse(error.getCoordinate(), polygon.getCoordinate());
-        addFinding(INVALID_POLYGON, layer, coord, at, error.getMessage());
+        addFinding("invalid polygon", layer, coord, at, error.getMessage());
       }
     }
   }
