@@ -1,5 +1,6 @@
 package com.onthegomap.planetiler.collection;
 
+import com.onthegomap.planetiler.util.ZigZag;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandles;
@@ -85,7 +86,7 @@ final class CompactBlock {
       int curr = (int) (values[i] >>> shift);
       int next = (int) (values[i + 1] >>> shift);
       int delta = next - curr;
-      zigzag[i] = zigzag(delta);
+      zigzag[i] = ZigZag.encode(delta);
       int bitWidth = 32 - Integer.numberOfLeadingZeros(zigzag[i]);
       widthCounts[bitWidth]++;
     }
@@ -129,10 +130,6 @@ final class CompactBlock {
     return pos;
   }
 
-  private static int zigzag(int value) {
-    return (value << 1) ^ (value >> 31);
-  }
-
   /** Decodes blocks into a reused buffer, so each reading thread needs its own. */
   static final class Decoder {
     // Sharing an instance across all decodes within a thread makes reads 10-15% faster.
@@ -168,16 +165,12 @@ final class CompactBlock {
         int x = (int) (first >>> 32);
         int y = (int) first;
         for (int i = 0; i < deltas; i++) {
-          x += unzigzag(zigzag[i]);
-          y += unzigzag(zigzag[64 + i]);
+          x += ZigZag.decode(zigzag[i]);
+          y += ZigZag.decode(zigzag[64 + i]);
           out[outOffset + 1 + i] = ((long) x << 32) | Integer.toUnsignedLong(y);
         }
       }
       return presentMask;
-    }
-
-    private static int unzigzag(int z) {
-      return (z >>> 1) ^ -(z & 1);
     }
 
     private static long decodeCoordinate(MemorySegment page, long position, int deltas, int[] zigzag, int offset) {

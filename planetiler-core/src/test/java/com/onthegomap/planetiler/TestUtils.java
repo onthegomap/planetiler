@@ -22,6 +22,7 @@ import com.onthegomap.planetiler.archive.Tile;
 import com.onthegomap.planetiler.archive.TileArchiveMetadata;
 import com.onthegomap.planetiler.archive.TileCompression;
 import com.onthegomap.planetiler.archive.TileFormat;
+import com.onthegomap.planetiler.check.CheckArchive;
 import com.onthegomap.planetiler.config.PlanetilerConfig;
 import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
@@ -852,6 +853,12 @@ public class TestUtils {
     } catch (GeometryException | IOException e) {
       fail(e);
     }
+  }
+
+  public static void assertPassesArchiveCheck(ReadableTileArchive archive) {
+    var result = CheckArchive.check(archive, PlanetilerConfig.defaults(), 5);
+    assertEquals(List.of(), result.archiveProblems());
+    assertEquals(List.of(), result.findings().examples());
   }
 
   public static void assertTileDuplicates(Mbtiles db, int expected) {

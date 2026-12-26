@@ -2,6 +2,7 @@ package com.onthegomap.planetiler;
 
 import com.onthegomap.planetiler.benchmarks.LongLongMapBench;
 import com.onthegomap.planetiler.benchmarks.OpenMapTilesMapping;
+import com.onthegomap.planetiler.check.CheckArchive;
 import com.onthegomap.planetiler.config.ArgumentHelp;
 import com.onthegomap.planetiler.config.Arguments;
 import com.onthegomap.planetiler.config.HelpPage;
@@ -69,6 +70,7 @@ public class PlanetilerCli {
     example("example-overture", OvertureBasemap::main, "overture"),
     example("example-qa", OsmQaTiles::main, "osm-qa"),
 
+    command("check <archive>", "check a tile archive for problems like invalid polygons", CheckArchive::main, "validate"),
     command("compare <a> <b>", "compare two tile archives", CompareArchives::main),
     command("stats <archive>", "tile size statistics for an archive", TileSizeStats::main),
     command("verify <schema.yml>", "run a YAML schema's tests", SchemaValidator::main, "verify-custom",
