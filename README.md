@@ -167,6 +167,20 @@ The examples in this README use `planetiler` as the command. Substitute the comm
   `--help-all` every option
 - `--verbose` lists every option with its value and where that value came from
 
+### Configuration sources
+
+For map builds, Planetiler reads options in this order, taking the first value it finds:
+
+1. Command-line arguments: `--threads=2`
+2. JVM properties: `-Dplanetiler.threads=2`
+3. Environment variables: `PLANETILER_THREADS=2`
+4. The properties file specified by `--config` (see [example configuration](config-example.properties))
+
+Reserve the `PLANETILER_` prefix for Planetiler settings in container images and wrapper scripts.
+For example, `ENV PLANETILER_VERSION=0.11.2` sets the boolean `--version` option to an invalid value,
+rather than specifying which release to run. Use a separate name such as `TILE_BUILD_VERSION` for your image metadata.
+To print the installed Planetiler and Java versions and exit, run `planetiler version` or pass `--version`.
+
 ### Memory
 
 Give the JVM about 0.5x the size of the input `.osm.pbf` file, leaving the rest of your RAM for memory-mapped files.
