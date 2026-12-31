@@ -31,6 +31,8 @@ The `planetiler-core` module includes the following software:
   - blue.strategic.parquet:parquet-floor (Apache license)
   - com.github.luben:zstd-jni (BSD 2-Clause License)
   - at.yawk.lz4:lz4-java (Apache license)
+  - com.fulcrumgenomics:jlibdeflate (MIT license), which bundles [libdeflate](https://github.com/ebiggers/libdeflate) (MIT
+    license)
   - org.maplibre:mlt (Apache license)
   - io.soabase.record-builder:record-builder (Apache license, build time only)
 - Adapted code:

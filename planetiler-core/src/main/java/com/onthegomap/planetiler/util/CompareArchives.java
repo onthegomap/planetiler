@@ -206,21 +206,12 @@ public class CompareArchives {
           } else if (b == null) {
             recordTileDiff(a.coord(), "archive 2 missing tile");
             diffs.incrementAndGet();
-          } else if (sameCompression) {
-            if (!Arrays.equals(a.bytes(), b.bytes())) {
-              recordTileDiff(a.coord(), "different contents");
-              diffs.incrementAndGet();
-              compareTiles(
-                a.coord(),
-                decode(decompress(a.bytes(), compression1)),
-                decode(decompress(b.bytes(), compression2))
-              );
-            }
-          } else { // different compression
+          } else if (!sameCompression || !Arrays.equals(a.bytes(), b.bytes())) {
+            // Different gzip implementations may compress the same tile to different bytes.
             var decompressed1 = decompress(a.bytes(), compression1);
             var decompressed2 = decompress(b.bytes(), compression2);
             if (!Arrays.equals(decompressed1, decompressed2)) {
-              recordTileDiff(a.coord(), "different decompressed contents");
+              recordTileDiff(a.coord(), "different contents");
               diffs.incrementAndGet();
               compareTiles(
                 a.coord(),

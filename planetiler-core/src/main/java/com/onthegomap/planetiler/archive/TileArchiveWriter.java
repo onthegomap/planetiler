@@ -1,7 +1,6 @@
 package com.onthegomap.planetiler.archive;
 
 import static com.onthegomap.planetiler.util.CompletableFutures.joinFutures;
-import static com.onthegomap.planetiler.util.Gzip.gzip;
 
 import com.onthegomap.planetiler.VectorTile;
 import com.onthegomap.planetiler.collection.FeatureGroup;
@@ -12,6 +11,7 @@ import com.onthegomap.planetiler.stats.ProcessInfo;
 import com.onthegomap.planetiler.stats.ProgressLoggers;
 import com.onthegomap.planetiler.stats.Stats;
 import com.onthegomap.planetiler.stats.Timer;
+import com.onthegomap.planetiler.util.Compressor;
 import com.onthegomap.planetiler.util.DiskBacked;
 import com.onthegomap.planetiler.util.Format;
 import com.onthegomap.planetiler.util.Hashing;
@@ -300,12 +300,16 @@ public class TileArchiveWriter {
   }
 
   private void tileEncoderSink(Iterable<TileBatch> prev, InFlightByteThrottler inFlight) throws IOException {
-    try (var tileEncoder = tileEncoderFactory.get()) {
-      encodeTiles(prev, tileEncoder, inFlight);
+    try (
+      var tileEncoder = tileEncoderFactory.get();
+      Compressor tileCompressor = Compressor.create(config.tileCompression())
+    ) {
+      encodeTiles(prev, tileEncoder, inFlight, tileCompressor);
     }
   }
 
-  private void encodeTiles(Iterable<TileBatch> prev, TileEncoder tileEncoder, InFlightByteThrottler inFlight)
+  private void encodeTiles(Iterable<TileBatch> prev, TileEncoder tileEncoder, InFlightByteThrottler inFlight,
+    Compressor tileCompressor)
     throws IOException {
     /*
      * To optimize emitting many identical consecutive tiles (like large ocean areas), memoize output to avoid
@@ -351,11 +355,7 @@ public class TileArchiveWriter {
               var encodedTile = tileEncoder.encode(tile, includeIds);
               encoded = encodedTile.bytes();
               layerStats = encodedTile.layerStats();
-              bytes = switch (config.tileCompression()) {
-                case GZIP -> gzip(encoded);
-                case NONE -> encoded;
-                case UNKNOWN -> throw new IllegalArgumentException("cannot compress \"UNKNOWN\"");
-              };
+              bytes = tileCompressor.compress(encoded);
               if (encoded.length > config.tileWarningSizeBytes()) {
                 LOGGER.warn("{} {}kb uncompressed",
                   tileFeatures.tileCoord(),
