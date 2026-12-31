@@ -18,11 +18,11 @@ CACHE         ?= .cache
 # One row per platform (<GOOS>_<GOARCH>): Adoptium os/arch, Temurin JDK tag, and which native libraries in the jar to
 # keep, and which native libraries to keep (drops ~20MB per platform).
 #               Adoptium       JDK tag          native libraries to keep
-linux_amd64   := linux/x64     $(JDK_TAG)       linux/(amd64|x86_64)/|x86_64-linux/
-linux_arm64   := linux/aarch64 $(JDK_TAG)       linux/aarch64/|aarch64-linux/
-darwin_amd64  := mac/x64       jdk-26.0.2.1+1   (darwin|mac)/x86_64/|jni/darwin/  # Temurin has no JDK 27 for Intel macs
-darwin_arm64  := mac/aarch64   $(JDK_TAG)       (darwin|mac)/aarch64/|jni/darwin/
-windows_amd64 := windows/x64   $(JDK_TAG)       (^|/)win(dows)?/(amd64|x86_64)/|x86_64-windows/
+linux_amd64   := linux/x64     $(JDK_TAG)       linux/(amd64|x86_64)/|x86_64-linux/|linux-x86_64/
+linux_arm64   := linux/aarch64 $(JDK_TAG)       linux/aarch64/|aarch64-linux/|linux-aarch64/
+darwin_amd64  := mac/x64       jdk-26.0.2.1+1   (darwin|mac)/x86_64/|jni/darwin/|osx-x86_64/  # Temurin has no JDK 27 for Intel macs
+darwin_arm64  := mac/aarch64   $(JDK_TAG)       (darwin|mac)/aarch64/|jni/darwin/|osx-aarch64/
+windows_amd64 := windows/x64   $(JDK_TAG)       (^|/)win(dows)?/(amd64|x86_64)/|x86_64-windows/|windows-x86_64/
 PLATFORMS     := linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64
 adoptium = $(word 1,$($1))
 tag      = $(word 2,$($1))

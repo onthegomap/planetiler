@@ -142,7 +142,7 @@ class CompareArchivesTest {
       ), Map.of(
         "archive 2 missing tile", 1L,
         "archive 1 missing tile", 2L,
-        "different decompressed contents", 1L
+        "different contents", 1L
       ), Map.of(
         "layer1", Map.of(
           "values list unique values", 1L,
@@ -188,5 +188,34 @@ class CompareArchivesTest {
     assertEquals(new CompareArchives.Result(
       2, 0, List.of(), Map.of(), Map.of()
     ), result);
+  }
+
+  @Test
+  void testCompareArchivesSameTileCompressedDifferently() throws IOException {
+    var aPath = path.resolve("a.pmtiles");
+    var bPath = path.resolve("b.pmtiles");
+    byte[] gzipped = Gzip.gzip(tile1);
+    byte[] gzippedDifferently = gzipped.clone();
+    gzippedDifferently[4] = 1; // modified time in the gzip header
+    writeTile(aPath, gzipped);
+    writeTile(bPath, gzippedDifferently);
+    var result = CompareArchives.compare(
+      TileArchiveConfig.from(aPath.toString()),
+      TileArchiveConfig.from(bPath.toString()),
+      config,
+      false
+    );
+    assertEquals(1, result.total());
+    assertEquals(0, result.tileDiffs());
+  }
+
+  private void writeTile(Path archivePath, byte[] bytes) throws IOException {
+    try (var archive = WriteablePmtiles.newWriteToFile(archivePath)) {
+      archive.initialize();
+      try (var writer = archive.newTileWriter()) {
+        writer.write(new TileEncodingResult(TileOrder.HILBERT.decode(0), bytes, OptionalLong.empty()));
+      }
+      archive.finish(new TileArchiveMetadata(new Profile.NullProfile(), config));
+    }
   }
 }
