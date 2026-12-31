@@ -17,6 +17,7 @@ public class Gzip {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(Gzip.class);
   private static final int LEVEL = 6;
+  @SuppressWarnings("java:S5164") // no need to call remove(), native memory is freed after the thread exits
   private static final ThreadLocal<Compressor> COMPRESSOR = ThreadLocal.withInitial(Gzip::createGzipCompressor);
 
   private Gzip() {}
