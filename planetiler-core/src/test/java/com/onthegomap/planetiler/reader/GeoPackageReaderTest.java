@@ -126,10 +126,12 @@ class GeoPackageReaderTest {
 
   @ParameterizedTest
   @CsvSource({
-    "5845,500000,15",
-    "5847,150000,13.5"
+    "5845,500000,0,15,0,1e-6",
+    "5847,150000,0,13.5,0,1e-6",
+    "7415,155000,463000,5.3872,52.1552,1e-4"
   })
-  void testCompoundProjection(int epsg, int easting, double longitude, @TempDir Path dir) throws Exception {
+  void testCompoundProjection(int epsg, int easting, int northing, double longitude, double latitude, double tolerance,
+    @TempDir Path dir) throws Exception {
     Path path = dir.resolve("compound.gpkg");
     try (var gpkg = GeoPackageManager.open(GeoPackageManager.create(path.toFile()))) {
       var srs = new SpatialReferenceSystem();
@@ -149,7 +151,7 @@ class GeoPackageReaderTest {
       gpkg.createFeatureTable(FeatureTableMetadata.create(columns));
       var dao = gpkg.getFeatureDao("points");
       var row = dao.newRow();
-      row.setGeometry(GeoPackageGeometryData.create(epsg, new mil.nga.sf.Point(easting, 0)));
+      row.setGeometry(GeoPackageGeometryData.create(epsg, new mil.nga.sf.Point(easting, northing)));
       dao.create(row);
       var index = new FeatureIndexManager(gpkg, dao);
       index.index(FeatureIndexType.RTREE);
@@ -157,15 +159,17 @@ class GeoPackageReaderTest {
       index.close();
     }
 
-    var aroundPoint = new Bounds(new Envelope(longitude - 0.01, longitude + 0.01, -0.01, 0.01));
+    // off-center, since the reciprocal check geotools runs with assertions on is unstable at the EPSG:7415 origin
+    var aroundPoint =
+      new Bounds(new Envelope(longitude - 0.01, longitude + 0.02, latitude - 0.01, latitude + 0.02));
     for (var bounds : new Bounds[]{null, aroundPoint}) {
       try (var reader = new GeoPackageReader(null, "test", path, dir, false, bounds)) {
         List<Geometry> points = new ArrayList<>();
         reader.readFeatures(feature -> points.add(feature.latLonGeometry()));
         assertEquals(1, points.size());
         var point = assertInstanceOf(Point.class, points.getFirst());
-        assertEquals(longitude, point.getX(), 1e-6);
-        assertEquals(0, point.getY(), 1e-6);
+        assertEquals(longitude, point.getX(), tolerance);
+        assertEquals(latitude, point.getY(), tolerance);
       }
     }
   }

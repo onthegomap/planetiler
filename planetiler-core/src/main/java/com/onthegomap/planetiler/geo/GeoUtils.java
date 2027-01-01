@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.geotools.api.referencing.FactoryException;
+import org.geotools.api.referencing.crs.CompoundCRS;
 import org.geotools.api.referencing.crs.CoordinateReferenceSystem;
 import org.geotools.api.referencing.operation.MathTransform;
 import org.geotools.referencing.CRS;
@@ -737,6 +738,12 @@ public class GeoUtils {
       }
     }
     return mathTransform;
+  }
+
+  /** Returns the horizontal part of {@code crs} if it is a compound CRS with a vertical part, otherwise {@code crs}. */
+  public static CoordinateReferenceSystem horizontalCRS(CoordinateReferenceSystem crs) {
+    var horizontal = crs instanceof CompoundCRS ? CRS.getHorizontalCRS(crs) : null;
+    return horizontal == null ? crs : horizontal;
   }
 
   /** Helper class to sort polygons by area of their outer shell. */
