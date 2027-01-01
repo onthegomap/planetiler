@@ -26,7 +26,6 @@ import com.onthegomap.planetiler.geo.TileExtents;
 import com.onthegomap.planetiler.geo.TilePredicate;
 import com.onthegomap.planetiler.util.Format;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -76,8 +75,8 @@ public class TiledGeometry {
   private final int z;
   private final boolean area;
   private final int maxTilesAtThisZoom;
-  /** Map from X coordinate to range of Y coordinates that contain filled tiles inside this geometry */
-  private Map<Integer, IntRangeSet> filledRanges = null;
+  /** Map from X coordinate to range of Y coordinates of the tiles that a polygon in this geometry fills completely */
+  private final Map<Integer, IntRangeSet> filledRanges = new HashMap<>();
 
   private TiledGeometry(TileExtents.ForZoom extents, double buffer, int z, boolean area) {
     this.extents = extents;
@@ -201,6 +200,11 @@ public class TiledGeometry {
     if (wrapResult.contains(Direction.LEFT)) {
       result.sliceWorldCopy(groups, result.maxTilesAtThisZoom);
     }
+    boolean canOverlap = groups.size() > 1 || !wrapResult.isEmpty();
+    if (canOverlap && !result.filledRanges.isEmpty()) {
+      // when one polygon fills a tile, detail from overlapping polygons adds nothing to it
+      result.tileContents.keySet().removeIf(tile -> isFilled(result.filledRanges, tile.x(), tile.y()));
+    }
     return result;
   }
 
@@ -272,19 +276,15 @@ public class TiledGeometry {
    * level, ordered by x ascending, y ascending.
    */
   public Iterable<TileCoord> getFilledTiles() {
-    return filledRanges == null ? Collections.emptyList() :
-      () -> filledRanges.entrySet().stream()
-        .<TileCoord>mapMulti((entry, next) -> {
-          int x = entry.getKey();
-          for (int y : entry.getValue()) {
-            if (extents.test(x, y)) {
-              TileCoord coord = TileCoord.ofXYZ(x, y, z);
-              if (!tileContents.containsKey(coord)) {
-                next.accept(coord);
-              }
-            }
+    return () -> filledRanges.entrySet().stream()
+      .<TileCoord>mapMulti((entry, next) -> {
+        int x = entry.getKey();
+        for (int y : entry.getValue()) {
+          if (extents.test(x, y)) {
+            next.accept(TileCoord.ofXYZ(x, y, z));
           }
-        }).iterator();
+        }
+      }).iterator();
   }
 
   /** Returns the tiles touched by this geometry. */
@@ -293,12 +293,10 @@ public class TiledGeometry {
     for (TileCoord coord : tileContents.keySet()) {
       bitmap.add(encode(maxTilesAtThisZoom, coord.x(), coord.y()));
     }
-    if (filledRanges != null) {
-      for (var entry : filledRanges.entrySet()) {
-        long colStart = encode(maxTilesAtThisZoom, entry.getKey(), 0);
-        var yRanges = entry.getValue();
-        bitmap.or(RoaringBitmap.addOffset(yRanges.bitmap(), colStart));
-      }
+    for (var entry : filledRanges.entrySet()) {
+      long colStart = encode(maxTilesAtThisZoom, entry.getKey(), 0);
+      var yRanges = entry.getValue();
+      bitmap.or(RoaringBitmap.addOffset(yRanges.bitmap(), colStart));
     }
     return new CoveredTiles(bitmap, z);
   }
@@ -330,6 +328,7 @@ public class TiledGeometry {
     EnumSet<Direction> overflow = EnumSet.noneOf(Direction.class);
     for (List<CoordinateSequence> group : groups) {
       Map<TileCoord, List<CoordinateSequence>> inProgressShapes = new HashMap<>();
+      Map<Integer, IntRangeSet> inProgressFill = new HashMap<>();
       for (int i = 0; i < group.size(); i++) {
         CoordinateSequence segment = group.get(i);
         boolean isOuterRing = i == 0;
@@ -359,25 +358,26 @@ public class TiledGeometry {
             for (CoordinateSequence stripeSegment : xSlices.get(segmentX)) {
               // sliceY only stores content for rings of a polygon, need to store the
               // filled tiles that it spanned separately
-              IntRangeSet filledYRange = sliceY(stripeSegment, x, isOuterRing, inProgressShapes);
+              IntRangeSet filledYRange = sliceY(stripeSegment, x, isOuterRing, inProgressShapes, inProgressFill);
               if (area && filledYRange != null) {
                 if (isOuterRing) {
-                  addFilledRange(x, filledYRange);
+                  addFilledRange(inProgressFill, x, filledYRange);
                 } else {
-                  removeFilledRange(x, filledYRange);
+                  removeFilledRange(inProgressFill, x, filledYRange);
                 }
               }
             }
           }
         }
       }
-      addShapeToResults(inProgressShapes);
+      addShapeToResults(inProgressShapes, inProgressFill);
     }
 
     return overflow;
   }
 
-  private void addShapeToResults(Map<TileCoord, List<CoordinateSequence>> inProgressShapes) {
+  private void addShapeToResults(Map<TileCoord, List<CoordinateSequence>> inProgressShapes,
+    Map<Integer, IntRangeSet> inProgressFill) {
     for (var entry : inProgressShapes.entrySet()) {
       TileCoord tileID = entry.getKey();
       List<CoordinateSequence> inSeqs = entry.getValue();
@@ -391,7 +391,15 @@ public class TiledGeometry {
         .toList();
       if (!outSeqs.isEmpty() && extents.test(tileID.x(), tileID.y())) {
         tileContents.computeIfAbsent(tileID, tile -> new ArrayList<>()).add(outSeqs);
+        // the polygon has an edge on this tile, so it doesn't fill all of it
+        IntRangeSet filled = inProgressFill.get(tileID.x());
+        if (filled != null) {
+          filled.remove(tileID.y());
+        }
       }
+    }
+    for (var entry : inProgressFill.entrySet()) {
+      addFilledRange(filledRanges, entry.getKey(), entry.getValue());
     }
   }
 
@@ -504,7 +512,8 @@ public class TiledGeometry {
    * polygon.
    */
   private IntRangeSet sliceY(CoordinateSequence stripeSegment, int x, boolean outer,
-    Map<TileCoord, List<CoordinateSequence>> inProgressShapes) throws GeometryException {
+    Map<TileCoord, List<CoordinateSequence>> inProgressShapes, Map<Integer, IntRangeSet> inProgressFill)
+    throws GeometryException {
     if (stripeSegment.size() == 0) {
       return null;
     }
@@ -629,7 +638,7 @@ public class TiledGeometry {
             // a tile then it must be inside a filled tile from the outer shell. If that's not the case
             // then the geometry is invalid, so throw an exception so the caller can decide how to handle,
             // for example fix the polygon then try again.
-            if (!isFilled(x, y)) {
+            if (!isFilled(inProgressFill, x, y)) {
               throw new GeometryException("bad_polygon_fill", x + ", " + y + " is not filled!");
             }
             toAddTo.add(fill(buffer));
@@ -709,43 +718,26 @@ public class TiledGeometry {
     return rightFilled != null ? rightFilled.intersect(leftFilled) : null;
   }
 
-  private void addFilledRange(int x, IntRangeSet yRange) {
-    if (yRange == null || yRange.isEmpty()) {
+  private static void addFilledRange(Map<Integer, IntRangeSet> filledRanges, int x, IntRangeSet yRange) {
+    if (yRange.isEmpty()) {
       return;
     }
-    if (filledRanges == null) {
-      filledRanges = new HashMap<>();
-    }
-    IntRangeSet existing = filledRanges.get(x);
-    if (existing == null) {
-      filledRanges.put(x, yRange);
-    } else {
+    IntRangeSet existing = filledRanges.putIfAbsent(x, yRange);
+    if (existing != null) {
       existing.addAll(yRange);
     }
   }
 
-  private void removeFilledRange(int x, IntRangeSet yRange) {
-    if (yRange == null || yRange.isEmpty()) {
-      return;
-    }
-    if (filledRanges == null) {
-      filledRanges = new HashMap<>();
-    }
+  private static void removeFilledRange(Map<Integer, IntRangeSet> filledRanges, int x, IntRangeSet yRange) {
     IntRangeSet existing = filledRanges.get(x);
     if (existing != null) {
       existing.removeAll(yRange);
     }
   }
 
-  private boolean isFilled(int x, int y) {
-    if (filledRanges == null) {
-      return false;
-    }
+  private static boolean isFilled(Map<Integer, IntRangeSet> filledRanges, int x, int y) {
     var filledCol = filledRanges.get(x);
-    if (filledCol == null) {
-      return false;
-    }
-    return filledCol.contains(y);
+    return filledCol != null && filledCol.contains(y);
   }
 
   private enum Direction {

@@ -1,10 +1,15 @@
 package com.onthegomap.planetiler.render;
 
+import static com.onthegomap.planetiler.TestUtils.newMultiPolygon;
+import static com.onthegomap.planetiler.TestUtils.newPolygon;
+import static com.onthegomap.planetiler.TestUtils.rectangle;
+import static com.onthegomap.planetiler.TestUtils.rectangleCoordList;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.common.collect.Lists;
 import com.onthegomap.planetiler.TestUtils;
 import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
@@ -23,6 +28,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.locationtech.jts.algorithm.Orientation;
 import org.locationtech.jts.geom.CoordinateSequence;
 import org.locationtech.jts.geom.CoordinateSequences;
+import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.util.AffineTransformation;
 
 class TiledGeometryTest {
@@ -497,5 +503,60 @@ class TiledGeometryTest {
     long maxTilesAtZoom = 1L << z;
     int encoded = TiledGeometry.encode(maxTilesAtZoom, x, y);
     assertEquals(TileCoord.ofXYZ(x, y, z), TiledGeometry.decode(maxTilesAtZoom, Integer.toUnsignedLong(encoded), z));
+  }
+
+  @Test
+  void testPolygonFillsTileThatAnotherPolygonTouches() throws GeometryException {
+    // covers all of tile 2,2
+    var fills = newPolygon(1.5, 1.5, 3.5, 1.5, 3.5, 3.5, 1.5, 3.5, 1.5, 1.5);
+    // only covers part of the top of tile 2,2
+    var touches = newPolygon(2.2, 0.5, 2.8, 0.5, 2.5, 2.1, 2.2, 0.5);
+    assertOnlyFilled(2, 2, newMultiPolygon(fills, touches));
+    assertOnlyFilled(2, 2, newMultiPolygon(touches, fills));
+  }
+
+  @Test
+  void testPolygonFillsHoleOfAnotherPolygon() throws GeometryException {
+    var fills = rectangle(1.5, 3.5);
+    // the hole covers all of tile 2,2
+    var hasHole = newPolygon(rectangleCoordList(0.5, 4.5), List.of(rectangleCoordList(1.7, 3.3)));
+    assertOnlyFilled(2, 2, newMultiPolygon(fills, hasHole));
+    assertOnlyFilled(2, 2, newMultiPolygon(hasHole, fills));
+  }
+
+  @Test
+  void testPolygonFillsTileThatAnotherPolygonTouchesAcrossAntimeridian() throws GeometryException {
+    var fills = rectangle(1.5, 3.5);
+    // the part past the east edge of the world wraps around to tile 2,2
+    var touches = newPolygon(
+      Z14_TILES - 0.5, 2.4,
+      Z14_TILES + 2.5, 2.4,
+      Z14_TILES + 2.5, 2.6,
+      Z14_TILES - 0.5, 2.6,
+      Z14_TILES - 0.5, 2.4
+    );
+    assertOnlyFilled(2, 2, newMultiPolygon(fills, touches));
+    assertOnlyFilled(2, 2, newMultiPolygon(touches, fills));
+  }
+
+  @Test
+  void testHoleOutsideItsShellDoesNotUseFillOfAnotherPolygon() {
+    var fills = rectangle(1.5, 3.5);
+    var badHole = newPolygon(rectangleCoordList(5.2, 5.8), List.of(rectangleCoordList(2.2, 2.8)));
+    var multipolygon = newMultiPolygon(fills, badHole);
+    assertThrows(GeometryException.class, () -> slice(multipolygon));
+  }
+
+  private static TiledGeometry slice(Geometry geometry) throws GeometryException {
+    return TiledGeometry.sliceIntoTiles(geometry, 0, 0, 14,
+      new TileExtents.ForZoom(14, 0, 0, Z14_TILES, Z14_TILES, null));
+  }
+
+  private static void assertOnlyFilled(int x, int y, Geometry geometry) throws GeometryException {
+    var tile = TileCoord.ofXYZ(x, y, 14);
+    var tiled = slice(geometry);
+    assertEquals(List.of(tile), Lists.newArrayList(tiled.getFilledTiles()));
+    assertFalse(tiled.getTileData().containsKey(tile));
+    assertTrue(tiled.getCoveredTiles().test(x, y));
   }
 }
