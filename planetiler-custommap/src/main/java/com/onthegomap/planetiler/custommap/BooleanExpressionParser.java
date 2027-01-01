@@ -14,6 +14,7 @@ import com.onthegomap.planetiler.custommap.expression.ScriptEnvironment;
 import com.onthegomap.planetiler.expression.Expression;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -28,6 +29,9 @@ public class BooleanExpressionParser<T extends ScriptContext> {
 
   private static final Pattern ESCAPED =
     Pattern.compile("^([\\s\\\\]*)\\\\(__any__|__all__)", Pattern.CASE_INSENSITIVE);
+
+  private static final Pattern GROUPING_KEY =
+    Pattern.compile("^\\s*(_{1,3})(all|any)(_{1,3})\\s*$", Pattern.CASE_INSENSITIVE);
 
   private static final Predicate<String> IS_ANY =
     Pattern.compile("^\\s*__any__\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
@@ -136,6 +140,14 @@ public class BooleanExpressionParser<T extends ScriptContext> {
     } else if (IS_IN_RELATION.test(key)) {
       return inRelation(value);
     } else {
+      if (isListOrMap(value)) {
+        var matcher = GROUPING_KEY.matcher(key);
+        if (matcher.matches() && (matcher.group(1).length() == 2 || matcher.group(3).length() == 2)) {
+          String correction = "__" + matcher.group(2).toLowerCase(Locale.ROOT) + "__";
+          throw new ParseException(
+            "Unknown grouping operator '%s'. Did you mean '%s'?".formatted(key.trim(), correction));
+        }
+      }
       //If only a key is provided, with no value, match any object tagged with that key.
       boolean isAny = value == null || IS_ANY.test(value.toString()) ||
         (value instanceof Collection<?> values &&
