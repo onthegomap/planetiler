@@ -1,6 +1,7 @@
 package com.onthegomap.planetiler.reader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.onthegomap.planetiler.TestUtils;
@@ -14,6 +15,15 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import mil.nga.geopackage.GeoPackageManager;
+import mil.nga.geopackage.features.columns.GeometryColumns;
+import mil.nga.geopackage.features.index.FeatureIndexManager;
+import mil.nga.geopackage.features.index.FeatureIndexType;
+import mil.nga.geopackage.features.user.FeatureTableMetadata;
+import mil.nga.geopackage.geom.GeoPackageGeometryData;
+import mil.nga.geopackage.srs.SpatialReferenceSystem;
+import mil.nga.sf.GeometryType;
+import org.geotools.referencing.CRS;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -22,6 +32,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.locationtech.jts.geom.Envelope;
 import org.locationtech.jts.geom.Geometry;
+import org.locationtech.jts.geom.Point;
 
 class GeoPackageReaderTest {
   @TempDir
@@ -110,6 +121,52 @@ class GeoPackageReaderTest {
         found.incrementAndGet();
       });
       assertEquals(0, found.get());
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "5845,500000,15",
+    "5847,150000,13.5"
+  })
+  void testCompoundProjection(int epsg, int easting, double longitude, @TempDir Path dir) throws Exception {
+    Path path = dir.resolve("compound.gpkg");
+    try (var gpkg = GeoPackageManager.open(GeoPackageManager.create(path.toFile()))) {
+      var srs = new SpatialReferenceSystem();
+      var crs = CRS.decode("EPSG:" + epsg, false);
+      srs.setSrsId(epsg);
+      srs.setSrsName(crs.getName().getCode());
+      srs.setOrganization("EPSG");
+      srs.setOrganizationCoordsysId(epsg);
+      srs.setDefinition(crs.toWKT());
+      gpkg.getSpatialReferenceSystemDao().create(srs);
+
+      var columns = new GeometryColumns();
+      columns.setTableName("points");
+      columns.setColumnName("geom");
+      columns.setGeometryType(GeometryType.POINT);
+      columns.setSrs(srs);
+      gpkg.createFeatureTable(FeatureTableMetadata.create(columns));
+      var dao = gpkg.getFeatureDao("points");
+      var row = dao.newRow();
+      row.setGeometry(GeoPackageGeometryData.create(epsg, new mil.nga.sf.Point(easting, 0)));
+      dao.create(row);
+      var index = new FeatureIndexManager(gpkg, dao);
+      index.index(FeatureIndexType.RTREE);
+      assertTrue(index.isIndexed());
+      index.close();
+    }
+
+    var aroundPoint = new Bounds(new Envelope(longitude - 0.01, longitude + 0.01, -0.01, 0.01));
+    for (var bounds : new Bounds[]{null, aroundPoint}) {
+      try (var reader = new GeoPackageReader(null, "test", path, dir, false, bounds)) {
+        List<Geometry> points = new ArrayList<>();
+        reader.readFeatures(feature -> points.add(feature.latLonGeometry()));
+        assertEquals(1, points.size());
+        var point = assertInstanceOf(Point.class, points.getFirst());
+        assertEquals(longitude, point.getX(), 1e-6);
+        assertEquals(0, point.getY(), 1e-6);
+      }
     }
   }
 }

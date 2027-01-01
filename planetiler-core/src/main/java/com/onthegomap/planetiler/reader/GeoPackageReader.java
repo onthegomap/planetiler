@@ -28,6 +28,7 @@ import mil.nga.geopackage.features.user.FeatureRow;
 import mil.nga.geopackage.geom.GeoPackageGeometryData;
 import mil.nga.sf.GeometryEnvelope;
 import org.geotools.api.referencing.FactoryException;
+import org.geotools.api.referencing.crs.CompoundCRS;
 import org.geotools.api.referencing.crs.CoordinateReferenceSystem;
 import org.geotools.api.referencing.operation.MathTransform;
 import org.geotools.geometry.jts.JTS;
@@ -184,6 +185,12 @@ public class GeoPackageReader extends SimpleReader<SimpleFeature> {
         sourceCrs = destCrs;
       }
 
+      if (sourceCrs instanceof CompoundCRS) {
+        var horizontal = CRS.getHorizontalCRS(sourceCrs);
+        if (horizontal != null) {
+          sourceCrs = horizontal;
+        }
+      }
       MathTransform transform = GeoUtils.findMathTransform(sourceCrs, destCrs, true);
 
       FeatureIndexManager indexer = new FeatureIndexManager(geoPackage, features);
