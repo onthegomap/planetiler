@@ -150,32 +150,27 @@ class BooleanExpressionParserTest {
     );
   }
 
-  @Test
-  void testMistypedAllInList() {
-    Object expression = YAML.load("""
-      - __all___:
-        - man_made: pier
-        - ${ feature.point_along_line(0) != feature.point_along_line(1) }
-      """, Object.class);
-    var error = assertThrows(ParseException.class,
-      () -> BooleanExpressionParser.parse(expression, TVP, TestContexts.ROOT_CONTEXT));
-    assertEquals("Unknown grouping operator '__all___'. Did you mean '__all__'?", error.getMessage());
+  @ParameterizedTest
+  @ValueSource(strings = {"_%s_", "__%s_", "_%s__", "__%s___", "' ___%s__ '"})
+  void testKeywordUnderscoreVariants(String format) {
+    for (String keyword : List.of("any", "ANY")) {
+      String any = format.formatted(keyword);
+      assertParse(any, Expression.TRUE);
+      assertParse("a: " + any, matchField("a"));
+      assertParse("a: [b, " + any + "]", matchField("a"));
+      assertParse(any + ": {a: b, c: d}", or(matchAny("a", "b"), matchAny("c", "d")));
+    }
+    assertParse(format.formatted("all") + ": {a: b, c: d}", and(matchAny("a", "b"), matchAny("c", "d")));
+    assertParse(format.formatted("not") + ": {a: b}", not(matchAny("a", "b")));
+    assertParse(format.formatted("in_relation") + ": {type: route}", InRelation.of(matchAny("type", "route")));
   }
 
-  @Test
-  void testMistypedAnyWithMap() {
-    Object expression = YAML.load("""
-      ' _AnY__ ':
-        man_made: pier
-      """, Object.class);
-    var error = assertThrows(ParseException.class,
-      () -> BooleanExpressionParser.parse(expression, TVP, TestContexts.ROOT_CONTEXT));
-    assertEquals("Unknown grouping operator '_AnY__'. Did you mean '__any__'?", error.getMessage());
-  }
-
-  @Test
-  void testMistypedGroupingKeyWithScalar() {
-    assertParse("__all___: pier", matchAny("__all___", "pier"));
+  @ParameterizedTest
+  @ValueSource(strings = {"__any__", "__any_", "_ALL_", "___all__", "__not__", "_not__", "__in_relation__",
+    "_in_relation_"})
+  void testEscapedKeywordVariants(String keyword) {
+    assertParse("\\" + keyword + ": d", matchAny(keyword, "d"));
+    assertParse("a: \\" + keyword, matchAny("a", keyword));
   }
 
   @Test

@@ -14,7 +14,6 @@ import com.onthegomap.planetiler.custommap.expression.ScriptEnvironment;
 import com.onthegomap.planetiler.expression.Expression;
 import java.util.Collection;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -28,19 +27,16 @@ import java.util.regex.Pattern;
 public class BooleanExpressionParser<T extends ScriptContext> {
 
   private static final Pattern ESCAPED =
-    Pattern.compile("^([\\s\\\\]*)\\\\(__any__|__all__)", Pattern.CASE_INSENSITIVE);
-
-  private static final Pattern GROUPING_KEY =
-    Pattern.compile("^\\s*(_{1,3})(all|any)(_{1,3})\\s*$", Pattern.CASE_INSENSITIVE);
+    Pattern.compile("^([\\s\\\\]*)\\\\(_+(?:any|all|not|in_relation)_+)", Pattern.CASE_INSENSITIVE);
 
   private static final Predicate<String> IS_ANY =
-    Pattern.compile("^\\s*__any__\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
+    Pattern.compile("^\\s*_+any_+\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
   private static final Predicate<String> IS_ALL =
-    Pattern.compile("^\\s*__all__\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
+    Pattern.compile("^\\s*_+all_+\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
   private static final Predicate<String> IS_NOT =
-    Pattern.compile("^\\s*__not__\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
+    Pattern.compile("^\\s*_+not_+\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
   private static final Predicate<String> IS_IN_RELATION =
-    Pattern.compile("^\\s*__in_relation__\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
+    Pattern.compile("^\\s*_+in_relation_+\\s*$", Pattern.CASE_INSENSITIVE).asMatchPredicate();
   private final TagValueProducer tagValueProducer;
   private final ScriptEnvironment<T> context;
   private final Function<List<Expression>, Expression> mapHandler;
@@ -91,7 +87,7 @@ public class BooleanExpressionParser<T extends ScriptContext> {
   private Expression parse(Object object, Function<List<Expression>, Expression> collector) {
     if (object == null) {
       return Expression.FALSE;
-    } else if (object instanceof String s && s.trim().equalsIgnoreCase("__any__")) {
+    } else if (object instanceof String s && IS_ANY.test(s)) {
       return Expression.TRUE;
     } else if (ConfigExpressionScript.isScript(object)) {
       return BooleanExpressionScript.script(ConfigExpressionScript.extractScript(object), context);
@@ -140,14 +136,6 @@ public class BooleanExpressionParser<T extends ScriptContext> {
     } else if (IS_IN_RELATION.test(key)) {
       return inRelation(value);
     } else {
-      if (isListOrMap(value)) {
-        var matcher = GROUPING_KEY.matcher(key);
-        if (matcher.matches() && (matcher.group(1).length() == 2 || matcher.group(3).length() == 2)) {
-          String correction = "__" + matcher.group(2).toLowerCase(Locale.ROOT) + "__";
-          throw new ParseException(
-            "Unknown grouping operator '%s'. Did you mean '%s'?".formatted(key.trim(), correction));
-        }
-      }
       //If only a key is provided, with no value, match any object tagged with that key.
       boolean isAny = value == null || IS_ANY.test(value.toString()) ||
         (value instanceof Collection<?> values &&
