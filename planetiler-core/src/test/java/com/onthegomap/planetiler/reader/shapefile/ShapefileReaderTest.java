@@ -30,6 +30,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.geotools.referencing.CRS;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -319,6 +320,28 @@ class ShapefileReaderTest {
     var features = readAll(shpPath, null);
     assertLonLat(15, 50, features.get(0));
     assertLonLat(15.5, 50, features.get(1));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testCompoundProjection(boolean override, @TempDir Path dir) throws Exception {
+    // Amersfoort / RD New + NAP height, from the .prj or as a projection override
+    String prj = override ? null : CRS.decode("EPSG:7415", false).toWKT();
+    String projection = override ? "EPSG:7415" : null;
+    var shpPath = TestShapefileWriter.write(dir.resolve("test.shp"), prj,
+      List.of(newPoint(155000, 463000), newPoint(195000, 463000)), List.of("value"), List.of(List.of(1), List.of(2)));
+    var aroundPoint = new Bounds(new Envelope(5.38, 5.39, 52.15, 52.16));
+    var options = ShapefileOptions.builder().projection(projection).build();
+    for (var bounds : List.of(Bounds.WORLD, aroundPoint)) {
+      try (var reader = new ShapefileReader("test", shpPath, bounds, options)) {
+        List<ShapefileFeature> features = new CopyOnWriteArrayList<>();
+        reader.readFeatures(features::add);
+        assertEquals(bounds.isWorld() ? 2 : 1, features.size());
+        var point = features.getFirst().latLonGeometry().getCoordinate();
+        assertEquals(5.3872, point.x, 1e-4);
+        assertEquals(52.1552, point.y, 1e-4);
+      }
+    }
   }
 
   // EPSG:4269 (NAD83) is latitude first, but shapefile coordinates follow the .prj they come with, east / north here

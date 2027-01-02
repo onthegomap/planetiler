@@ -106,7 +106,7 @@ public class ShapefileReader extends SimpleReader<ShapefileFeature> {
         .or(() -> Optional.ofNullable(this.readCpgCharset()))
         // ISO-8859-1 when nothing names a charset, to match legacy GeoTools behavior
         .orElse(StandardCharsets.ISO_8859_1);
-      CoordinateReferenceSystem src = sourceCrs(options.projection());
+      CoordinateReferenceSystem src = GeoUtils.horizontalCRS(sourceCrs(options.projection()));
       // same as CRS.decode("EPSG:4326", true) without initializing EPSG database
       CoordinateReferenceSystem dest = DefaultGeographicCRS.WGS84;
       MathTransform transform = findMathTransform(input, src, dest);

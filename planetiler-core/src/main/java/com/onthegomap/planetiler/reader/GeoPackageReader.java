@@ -184,6 +184,7 @@ public class GeoPackageReader extends SimpleReader<SimpleFeature> {
         sourceCrs = destCrs;
       }
 
+      sourceCrs = GeoUtils.horizontalCRS(sourceCrs);
       MathTransform transform = GeoUtils.findMathTransform(sourceCrs, destCrs, true);
 
       FeatureIndexManager indexer = new FeatureIndexManager(geoPackage, features);
