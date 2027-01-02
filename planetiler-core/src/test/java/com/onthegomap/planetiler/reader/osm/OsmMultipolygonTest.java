@@ -445,7 +445,7 @@ class OsmMultipolygonTest {
 
   /** Asserts that {@code ways} build {@code expected} for many combinations of way order and direction. */
   private static void testGridWays(Geometry expected, LongArrayList... ways) throws GeometryException {
-    OsmReader.NodeLocationProvider nodeLocs = id -> new CoordinateXY(id / 100, id % 100);
+    OsmReader.NodeLocationProvider nodeLocs = id -> new CoordinateXY((double) (id / 100), (double) (id % 100));
     var random = new Random(0);
     for (int i = 0; i < 500; i++) {
       List<LongArrayList> input = new ArrayList<>();
