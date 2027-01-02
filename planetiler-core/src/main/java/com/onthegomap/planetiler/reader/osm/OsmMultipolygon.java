@@ -14,12 +14,15 @@
 package com.onthegomap.planetiler.reader.osm;
 
 import com.carrotsearch.hppc.LongArrayList;
+import com.carrotsearch.hppc.LongHashSet;
+import com.carrotsearch.hppc.LongIntHashMap;
 import com.carrotsearch.hppc.LongObjectHashMap;
 import com.carrotsearch.hppc.ObjectIntMap;
 import com.onthegomap.planetiler.collection.Hppc;
 import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -27,11 +30,14 @@ import java.util.Set;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.CoordinateSequence;
 import org.locationtech.jts.geom.Geometry;
-import org.locationtech.jts.geom.GeometryCollection;
 import org.locationtech.jts.geom.LinearRing;
 import org.locationtech.jts.geom.Polygon;
 import org.locationtech.jts.geom.TopologyException;
 import org.locationtech.jts.geom.prep.PreparedPolygon;
+import org.locationtech.jts.geom.util.PolygonExtracter;
+import org.locationtech.jts.operation.overlayng.OverlayNG;
+import org.locationtech.jts.operation.overlayng.OverlayNGRobust;
+import org.locationtech.jts.operation.relateng.RelateNG;
 
 /**
  * A utility to reconstruct <a href="https://wiki.openstreetmap.org/wiki/Relation:multipolygon">multipolygons</a> from
@@ -48,12 +54,14 @@ public class OsmMultipolygon {
   /*
    * Steps to reconstruct a polygon:
    * 1) connect ways with matching endpoints until closed rings are formed (discard unclosed rings)
-   * 2) sort rings by area descending
-   * 3) process rings in order to find out which is the direct parent containing each ring
-   * 4) iterate from outermost to innermost ring, creating a polygon with holes for each outer/inner ring pair
+   * 2) split rings where they touch themselves, and combine the ones that cross at shared nodes
+   * 3) sort rings by area descending
+   * 4) process rings in order to find out which is the direct parent containing each ring
+   * 5) iterate from outermost to innermost ring, creating a polygon with holes for each outer/inner ring pair
    */
 
   private static final double MIN_CLOSE_RING_GAP = 0.1 / GeoUtils.WORLD_CIRCUMFERENCE_METERS;
+  private static final String INTERIORS_INTERSECT = "T********";
   private static final Comparator<Ring> BY_AREA_DESCENDING = Comparator.comparingDouble(ring -> -ring.area);
 
   /** A closed linestring that tracks parent and child rings relationships. */
@@ -201,8 +209,10 @@ public class OsmMultipolygon {
 
   private static List<Ring> getClosedRings(OsmReader.NodeLocationProvider nodeCache, double minGap, boolean fix,
     List<LongArrayList> idSegments) throws GeometryException {
+    LongHashSet sharedNodes = findSharedNodes(idSegments);
     List<Ring> polygons = new ArrayList<>(idSegments.size());
-    for (LongArrayList segment : idSegments) {
+    List<Polygon> mayOverlap = new ArrayList<>();
+    for (LongArrayList segment : splitAtSharedNodes(idSegments, sharedNodes)) {
       int size = segment.size();
       long firstId = segment.get(0), lastId = segment.get(size - 1);
       if (firstId == lastId || tryClose(segment, nodeCache, minGap)) {
@@ -211,18 +221,136 @@ public class OsmMultipolygon {
         // the first time through, just process the polygon
         // if that fails, then the second time attempt to repair the geometry before processing
         Geometry fixed = fix ? GeoUtils.fixPolygon(poly) : poly;
-        addPolygonRings(polygons, fixed);
+        List<Polygon> parts = PolygonExtracter.getPolygons(fixed);
+        if (hasMultipleSharedNodes(segment, sharedNodes)) {
+          mayOverlap.addAll(parts);
+        } else {
+          addRings(polygons, parts);
+        }
       }
     }
+    addRings(polygons, combineOverlapping(mayOverlap));
     return polygons;
   }
 
-  private static void addPolygonRings(List<Ring> polygons, Geometry geom) {
-    if (geom instanceof Polygon poly) {
-      polygons.add(new Ring(poly));
-    } else if (geom instanceof GeometryCollection geometryCollection) {
-      for (int i = 0; i < geom.getNumGeometries(); i++) {
-        addPolygonRings(polygons, geometryCollection.getGeometryN(i));
+  /** Returns the nodes that segments visit more than once, not counting the end of a closed ring. */
+  private static LongHashSet findSharedNodes(List<LongArrayList> segments) {
+    LongHashSet visited = new LongHashSet(segments.stream().mapToInt(LongArrayList::size).sum());
+    LongHashSet shared = new LongHashSet();
+    for (LongArrayList segment : segments) {
+      int start = segment.get(0) == segment.get(segment.size() - 1) ? 1 : 0;
+      for (int i = start; i < segment.size(); i++) {
+        long nodeId = segment.get(i);
+        if (!visited.add(nodeId)) {
+          shared.add(nodeId);
+        }
+      }
+    }
+    return shared;
+  }
+
+  private static boolean hasMultipleSharedNodes(LongArrayList ring, LongHashSet sharedNodes) {
+    if (sharedNodes.size() < 2) {
+      return false;
+    }
+    int count = 0;
+    for (int i = 1; i < ring.size(); i++) {
+      if (sharedNodes.contains(ring.get(i)) && ++count >= 2) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Cuts out a loop each time a segment returns to a node, so that shapes touching at a node become separate rings.
+   */
+  private static List<LongArrayList> splitAtSharedNodes(List<LongArrayList> segments, LongHashSet sharedNodes) {
+    if (sharedNodes.isEmpty()) {
+      return segments;
+    }
+    List<LongArrayList> result = new ArrayList<>(segments.size());
+    for (LongArrayList segment : segments) {
+      LongArrayList path = new LongArrayList(segment.size());
+      // where each shared node was last added to path, it may have been cut out since then
+      LongIntHashMap lastIndexInPath = Hppc.newLongIntHashMap();
+      for (int i = 0; i < segment.size(); i++) {
+        long node = segment.get(i);
+        path.add(node);
+        if (sharedNodes.contains(node)) {
+          int loopStart = lastIndexInPath.getOrDefault(node, path.size());
+          if (loopStart < path.size() && path.get(loopStart) == node) {
+            addIfLongEnough(result, Hppc.subList(path, loopStart, path.size()));
+            path.elementsCount = loopStart + 1;
+          } else {
+            lastIndexInPath.put(node, path.size() - 1);
+          }
+        }
+      }
+      addIfLongEnough(result, path);
+    }
+    return result;
+  }
+
+  private static void addIfLongEnough(List<LongArrayList> rings, LongArrayList ring) {
+    if (ring.size() >= 4) {
+      rings.add(ring);
+    }
+  }
+
+  /**
+   * Replaces polygons that overlap with the area that is inside an odd number of them.
+   * <p>
+   * When more than 2 ways end at a node, which ones get connected is arbitrary, so the rings may cross there.
+   */
+  private static List<Polygon> combineOverlapping(List<Polygon> polygons) {
+    BitSet overlapping = findOverlapping(polygons);
+    if (overlapping.isEmpty()) {
+      return polygons;
+    }
+    List<Polygon> result = new ArrayList<>(polygons.size());
+    List<Polygon> toCombine = new ArrayList<>();
+    for (int i = 0; i < polygons.size(); i++) {
+      (overlapping.get(i) ? toCombine : result).add(polygons.get(i));
+    }
+    result.addAll(symDifference(toCombine));
+    return result;
+  }
+
+  /** Returns the indexes of polygons that overlap or contain another one, but not those that only touch. */
+  private static BitSet findOverlapping(List<Polygon> polygons) {
+    BitSet result = new BitSet();
+    for (int i = 0; i < polygons.size(); i++) {
+      for (int j = i + 1; j < polygons.size(); j++) {
+        if (RelateNG.relate(polygons.get(i), polygons.get(j), INTERIORS_INTERSECT)) {
+          result.set(i);
+          result.set(j);
+        }
+      }
+    }
+    return result;
+  }
+
+  /** Returns the area that is inside an odd number of {@code polygons}. */
+  private static List<Polygon> symDifference(List<Polygon> polygons) {
+    List<Polygon> result = List.of();
+    for (Polygon polygon : polygons) {
+      Geometry combined = OverlayNGRobust.overlay(
+        GeoUtils.createMultiPolygon(result),
+        polygon,
+        OverlayNG.SYMDIFFERENCE
+      );
+      // the overlay may leave lines behind where edges collapse, and doesn't accept them as input
+      result = PolygonExtracter.getPolygons(combined);
+    }
+    return result;
+  }
+
+  private static void addRings(List<Ring> rings, List<Polygon> polygons) {
+    for (Polygon polygon : polygons) {
+      rings.add(new Ring(GeoUtils.JTS_FACTORY.createPolygon(polygon.getExteriorRing())));
+      for (int i = 0; i < polygon.getNumInteriorRing(); i++) {
+        rings.add(new Ring(GeoUtils.JTS_FACTORY.createPolygon(polygon.getInteriorRingN(i))));
       }
     }
   }

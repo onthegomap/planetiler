@@ -19,15 +19,19 @@ import static com.onthegomap.planetiler.reader.osm.OsmMultipolygon.connectPolygo
 import static com.onthegomap.planetiler.reader.osm.OsmMultipolygon.prependToSkipLast;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.carrotsearch.hppc.LongArrayList;
 import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.DynamicNode;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
@@ -427,6 +431,127 @@ class OsmMultipolygonTest {
           rectangleCoordList(10, 45, 20, 55)
         )
       )
+    );
+  }
+
+  /** Returns a way through x/y pairs, where the same location is always the same node. */
+  private static LongArrayList gridWay(int... coords) {
+    LongArrayList way = new LongArrayList();
+    for (int i = 0; i < coords.length; i += 2) {
+      way.add(coords[i] * 100L + coords[i + 1]);
+    }
+    return way;
+  }
+
+  /** Asserts that {@code ways} build {@code expected} for many combinations of way order and direction. */
+  private static void testGridWays(Geometry expected, LongArrayList... ways) throws GeometryException {
+    OsmReader.NodeLocationProvider nodeLocs = id -> new CoordinateXY(id / 100, id % 100);
+    var random = new Random(0);
+    for (int i = 0; i < 500; i++) {
+      List<LongArrayList> input = new ArrayList<>();
+      for (var way : ways) {
+        long[] ids = way.toArray();
+        input.add(random.nextBoolean() ? longs(ids) : longs(LongStream.range(0, ids.length)
+          .map(j -> ids[(int) (ids.length - 1 - j)]).toArray()));
+      }
+      Collections.shuffle(input, random);
+      Geometry actual = OsmMultipolygon.build(input, nodeLocs, 0);
+      assertTrue(actual.isValid() && actual.equalsTopo(expected), () -> input + " built " + actual);
+    }
+  }
+
+  @Test
+  void testPolygonsTouchAtNode() throws GeometryException {
+    testGridWays(
+      newMultiPolygon(rectangle(0, 10), rectangle(10, 20)),
+      gridWay(10, 10, 0, 10, 0, 0),
+      gridWay(0, 0, 10, 0, 10, 10),
+      gridWay(10, 10, 20, 10, 20, 20),
+      gridWay(20, 20, 10, 20, 10, 10)
+    );
+  }
+
+  @Test
+  void testOneWayVisitsNodeTwice() throws GeometryException {
+    testGridWays(
+      newMultiPolygon(rectangle(0, 10), rectangle(10, 20)),
+      gridWay(0, 0, 10, 0, 10, 10, 20, 10, 20, 20, 10, 20, 10, 10, 0, 10, 0, 0)
+    );
+  }
+
+  @Test
+  void testHoleTouchesShellAtNode() throws GeometryException {
+    testGridWays(
+      newPolygon(
+        newCoordinateList(0, 0, 10, 0, 10, 10, 0, 10, 0, 0),
+        List.of(newCoordinateList(0, 0, 5, 2, 2, 5, 0, 0))
+      ),
+      gridWay(0, 0, 10, 0, 10, 10),
+      gridWay(10, 10, 0, 10, 0, 0),
+      gridWay(0, 0, 5, 2),
+      gridWay(5, 2, 2, 5, 0, 0)
+    );
+  }
+
+  @Test
+  void testHoleTouchesShellAtTwoNodes() throws GeometryException {
+    testGridWays(
+      newMultiPolygon(
+        newPolygon(0, 0, 10, 0, 10, 10, 6, 4, 0, 0),
+        newPolygon(0, 0, 4, 6, 10, 10, 0, 10, 0, 0)
+      ),
+      gridWay(0, 0, 10, 0, 10, 10),
+      gridWay(0, 0, 6, 4, 10, 10),
+      gridWay(0, 0, 4, 6, 10, 10),
+      gridWay(0, 0, 0, 10, 10, 10)
+    );
+  }
+
+  @Test
+  void testCheckerboard() throws GeometryException {
+    testGridWays(
+      newMultiPolygon(
+        rectangle(10, 0, 20, 10),
+        rectangle(0, 10, 10, 20),
+        rectangle(20, 10, 30, 20),
+        rectangle(10, 20, 20, 30)
+      ),
+      gridWay(10, 10, 10, 0, 20, 0, 20, 10),
+      gridWay(20, 10, 10, 10),
+      gridWay(10, 10, 10, 20),
+      gridWay(10, 20, 0, 20, 0, 10, 10, 10),
+      gridWay(20, 10, 30, 10, 30, 20, 20, 20),
+      gridWay(20, 20, 20, 10),
+      gridWay(10, 20, 20, 20),
+      gridWay(20, 20, 20, 30, 10, 30, 10, 20)
+    );
+  }
+
+  @Test
+  void testRingWithSpike() throws GeometryException {
+    testGridWays(
+      rectangle(0, 10),
+      gridWay(0, 0, 10, 0, 10, 10, 15, 15, 10, 10),
+      gridWay(10, 10, 0, 10, 0, 0)
+    );
+  }
+
+  @Test
+  void testAlmostClosedRingVisitsNodeTwice() throws GeometryException {
+    var corner = node(10, 10);
+    testBuildMultipolygon(
+      List.of(List.of(
+        node(0, 0),
+        node(10, 0),
+        corner,
+        node(20, 10),
+        node(20, 20),
+        node(10, 20),
+        corner,
+        node(0, 10),
+        node(0, 1e-10)
+      )),
+      newMultiPolygon(rectangle(0, 10), rectangle(10, 20))
     );
   }
 }
